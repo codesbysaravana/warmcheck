@@ -270,13 +270,14 @@ def put_retention(name, days=7):
 # -------------------------------------------------------------- step functions
 def state_machine_def(escalate_arn):
     return {
-        "Comment": "Warmcheck 10pm escalation: for every parent, if they have not pressed today, escalate.",
+        "Comment": "Warmcheck escalation ladder: 10pm nudge, midnight second check, then nothing.",
         "StartAt": "Prepare",
         "States": {
             "Prepare": {
                 "Type": "Pass",
                 "Parameters": {
                     "parentIds.$": "$.parentIds",
+                    "stage.$": "$.stage",
                     "date.$": "States.ArrayGetItem(States.StringSplit($$.Execution.StartTime, 'T'), 0)",
                 },
                 "Next": "ForEachParent",
@@ -288,6 +289,7 @@ def state_machine_def(escalate_arn):
                 "ItemSelector": {
                     "parentId.$": "$$.Map.Item.Value",
                     "date.$": "$.date",
+                    "stage.$": "$.stage",
                 },
                 "ItemProcessor": {
                     "StartAt": "GetToday",
@@ -307,7 +309,12 @@ def state_machine_def(escalate_arn):
                         },
                         "PressedTonight": {
                             "Type": "Choice",
-                            "Choices": [{"Variable": "$.today.Item.pressed_at.S", "IsPresent": True, "Next": "AlreadyWarm"}],
+                            "Choices": [
+                                # The midnight check belongs to the night before, so the lambda
+                                # decides there; the 10pm check reads today's press.
+                                {"Variable": "$.stage", "StringEquals": "second", "Next": "Escalate"},
+                                {"Variable": "$.today.Item.pressed_at.S", "IsPresent": True, "Next": "AlreadyWarm"},
+                            ],
                             "Default": "Escalate",
                         },
                         "AlreadyWarm": {
@@ -320,7 +327,7 @@ def state_machine_def(escalate_arn):
                             "Resource": "arn:aws:states:::lambda:invoke",
                             "Parameters": {
                                 "FunctionName": escalate_arn,
-                                "Payload": {"parentId.$": "$.parentId", "date.$": "$.date"},
+                                "Payload": {"parentId.$": "$.parentId", "date.$": "$.date", "stage.$": "$.stage"},
                             },
                             "ResultSelector": {"result.$": "$.Payload"},
                             "End": True,
@@ -614,8 +621,11 @@ def main():
     ensure_schedule("warmcheck-morning-0600", "cron(0 6 * * ? *)", morning_arn, sched_role,
                     {"source": "scheduler"}, "Warmcheck 6am sentence for every parent")
     ensure_schedule("warmcheck-escalation-2200", "cron(0 22 * * ? *)", sm_arn, sched_role,
-                    {"parentIds": [p["parent_id"] for p in PARENTS]},
-                    "Warmcheck 10pm escalation for every parent who has not pressed")
+                    {"parentIds": [p["parent_id"] for p in PARENTS], "stage": "nudge"},
+                    "Warmcheck 10pm nudge for every parent who has not pressed")
+    ensure_schedule("warmcheck-escalation-0000", "cron(0 0 * * ? *)", sm_arn, sched_role,
+                    {"parentIds": [p["parent_id"] for p in PARENTS], "stage": "second"},
+                    "Warmcheck midnight second check, the last message of the night")
 
     for fn in (MORNING_FN, ESCALATE_FN, API_FN):
         put_retention(fn)
