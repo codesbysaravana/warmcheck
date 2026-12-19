@@ -109,7 +109,9 @@
   </details>
 </div>
 
+<script>window.WARMCHECK_API = "__API_BASE__";</script>
 <script>
+const API = (window.WARMCHECK_API && window.WARMCHECK_API.indexOf("__") === 0) ? "" : window.WARMCHECK_API;
 const qs = new URLSearchParams(location.search);
 const parentId = qs.get("parent") || "amma";
 const withParent = p => p === "amma" ? "" : "?parent=" + encodeURIComponent(p);
@@ -129,7 +131,7 @@ function render(s){
   state = s;
   document.getElementById("date").textContent = fmtDate(s.now);
   document.getElementById("who").textContent = s.parent.name + ", " + s.parent.city;
-  document.getElementById("parentLink").href = "/parent" + withParent(parentId);
+  document.getElementById("parentLink").href = "/parent.html" + withParent(parentId);
 
   const sent = document.getElementById("sentence");
   if (s.sentence.text){ sent.textContent = s.sentence.text; sent.classList.remove("pending"); }
@@ -170,7 +172,8 @@ function render(s){
     ["press today", s.pressed.at ? fmtTime(s.pressed.at) : "not yet"],
   ];
   if (run.error) rows.push(["bedrock error", run.error]);
-  if (s.escalated.audio_lang) rows.push(["voice reminder", s.escalated.audio_lang + (s.escalated.fallback_audio ? " (fallback)" : "")]);
+  if (s.escalated.voice_lang) rows.push(["voice reminder", s.escalated.voice_label + (s.escalated.fallback_voice ? " (voice fallback)" : "")]);
+  if (s.parent.language_name) rows.push(["parent language", s.parent.language_name]);
   rows.forEach(r => { const li = document.createElement("li"); li.innerHTML = r[0] + ": <span class='mono'>" + String(r[1]) + "</span>"; rd.appendChild(li); });
 
   const b = e.breakdown;
@@ -181,7 +184,7 @@ function render(s){
 }
 
 async function load(){
-  const r = await fetch("/api/state?parent=" + encodeURIComponent(parentId));
+  const r = await fetch(API + "/api/state?parent=" + encodeURIComponent(parentId));
   if (!r.ok) { document.getElementById("sentence").textContent = "Could not load tonight's sentence."; return; }
   render(await r.json());
 }
@@ -190,7 +193,7 @@ function status(t){ document.getElementById("demoStatus").textContent = t; }
 
 async function runMorning(){
   status("Running the 6am Lambda now…");
-  const r = await fetch("/api/demo/morning?parent=" + encodeURIComponent(parentId), {method:"POST"});
+  const r = await fetch(API + "/api/demo/morning?parent=" + encodeURIComponent(parentId), {method:"POST"});
   const j = await r.json();
   if (j.state) render(j.state);
   const res = j.ran && j.ran.results && j.ran.results[0];
@@ -199,10 +202,10 @@ async function runMorning(){
 
 async function runEscalation(){
   status("Starting the Step Functions escalation now…");
-  await fetch("/api/demo/escalate?parent=" + encodeURIComponent(parentId), {method:"POST"});
+  await fetch(API + "/api/demo/escalate?parent=" + encodeURIComponent(parentId), {method:"POST"});
   for (let i=0;i<20;i++){
     await new Promise(r=>setTimeout(r,1500));
-    const r = await fetch("/api/state?parent=" + encodeURIComponent(parentId));
+    const r = await fetch(API + "/api/state?parent=" + encodeURIComponent(parentId));
     const s = await r.json();
     if (s.escalated && s.escalated.at){ render(s); status("Escalated at " + fmtTime(s.escalated.at) + ". The parent's phone has the voice reminder."); return; }
   }
@@ -210,7 +213,7 @@ async function runEscalation(){
 }
 
 async function resetDay(){
-  const r = await fetch("/api/demo/reset?parent=" + encodeURIComponent(parentId), {method:"POST"});
+  const r = await fetch(API + "/api/demo/reset?parent=" + encodeURIComponent(parentId), {method:"POST"});
   const j = await r.json();
   if (j.state) render(j.state);
   status("Today's press and escalation cleared.");
