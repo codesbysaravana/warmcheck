@@ -264,48 +264,63 @@ def put_retention(name, days=7):
 # -------------------------------------------------------------- step functions
 def state_machine_def(escalate_arn):
     return {
-        "Comment": "Warmcheck 10pm escalation: if the parent has not pressed today, escalate.",
+        "Comment": "Warmcheck 10pm escalation: for every parent, if they have not pressed today, escalate.",
         "StartAt": "Prepare",
         "States": {
             "Prepare": {
                 "Type": "Pass",
                 "Parameters": {
-                    "parentId.$": "$.parentId",
+                    "parentIds.$": "$.parentIds",
                     "date.$": "States.ArrayGetItem(States.StringSplit($$.Execution.StartTime, 'T'), 0)",
                 },
-                "Next": "GetToday",
+                "Next": "ForEachParent",
             },
-            "GetToday": {
-                "Type": "Task",
-                "Resource": "arn:aws:states:::dynamodb:getItem",
-                "Parameters": {
-                    "TableName": TABLE,
-                    "Key": {
-                        "pk": {"S.$": "States.Format('PARENT#{}', $.parentId)"},
-                        "sk": {"S.$": "States.Format('DAY#{}', $.date)"},
+            "ForEachParent": {
+                "Type": "Map",
+                "ItemsPath": "$.parentIds",
+                "MaxConcurrency": 4,
+                "ItemSelector": {
+                    "parentId.$": "$$.Map.Item.Value",
+                    "date.$": "$.date",
+                },
+                "ItemProcessor": {
+                    "StartAt": "GetToday",
+                    "States": {
+                        "GetToday": {
+                            "Type": "Task",
+                            "Resource": "arn:aws:states:::dynamodb:getItem",
+                            "Parameters": {
+                                "TableName": TABLE,
+                                "Key": {
+                                    "pk": {"S.$": "States.Format('PARENT#{}', $.parentId)"},
+                                    "sk": {"S.$": "States.Format('DAY#{}', $.date)"},
+                                },
+                            },
+                            "ResultPath": "$.today",
+                            "Next": "PressedTonight",
+                        },
+                        "PressedTonight": {
+                            "Type": "Choice",
+                            "Choices": [{"Variable": "$.today.Item.pressed_at.S", "IsPresent": True, "Next": "AlreadyWarm"}],
+                            "Default": "Escalate",
+                        },
+                        "AlreadyWarm": {
+                            "Type": "Pass",
+                            "Parameters": {"escalated": False, "reason": "pressed tonight", "parentId.$": "$.parentId"},
+                            "End": True,
+                        },
+                        "Escalate": {
+                            "Type": "Task",
+                            "Resource": "arn:aws:states:::lambda:invoke",
+                            "Parameters": {
+                                "FunctionName": escalate_arn,
+                                "Payload": {"parentId.$": "$.parentId", "date.$": "$.date"},
+                            },
+                            "ResultSelector": {"result.$": "$.Payload"},
+                            "End": True,
+                        },
                     },
                 },
-                "ResultPath": "$.today",
-                "Next": "PressedTonight",
-            },
-            "PressedTonight": {
-                "Type": "Choice",
-                "Choices": [{"Variable": "$.today.Item.pressed_at.S", "IsPresent": True, "Next": "AlreadyWarm"}],
-                "Default": "Escalate",
-            },
-            "AlreadyWarm": {
-                "Type": "Pass",
-                "Parameters": {"escalated": False, "reason": "pressed tonight", "parentId.$": "$.parentId"},
-                "End": True,
-            },
-            "Escalate": {
-                "Type": "Task",
-                "Resource": "arn:aws:states:::lambda:invoke",
-                "Parameters": {
-                    "FunctionName": escalate_arn,
-                    "Payload": {"parentId.$": "$.parentId", "date.$": "$.date"},
-                },
-                "ResultSelector": {"result.$": "$.Payload"},
                 "End": True,
             },
         },
@@ -589,7 +604,8 @@ def main():
     ensure_schedule("warmcheck-morning-0600", "cron(0 6 * * ? *)", morning_arn, sched_role,
                     {"source": "scheduler"}, "Warmcheck 6am sentence for every parent")
     ensure_schedule("warmcheck-escalation-2200", "cron(0 22 * * ? *)", sm_arn, sched_role,
-                    {"parentId": "amma"}, "Warmcheck 10pm escalation when the parent has not pressed")
+                    {"parentIds": [p["parent_id"] for p in PARENTS]},
+                    "Warmcheck 10pm escalation for every parent who has not pressed")
 
     for fn in (MORNING_FN, ESCALATE_FN, API_FN):
         put_retention(fn)
