@@ -25,7 +25,9 @@ The person who needs to know this is not in the room. The parent will not instal
 
 **Child's phone.** Today's sentence, large, and one line under it showing exactly what the sentence was built from: the forecast, the house, the condition, whether they pressed yesterday.
 
-**Adding a parent.** A short form: name, city, age, condition, bedroom floor, heater, insulation. The city is geocoded through Amazon Location Service and the profile is written to the table. No editing rows by hand.
+**Adding a parent.** A short form: name, city, age, condition, bedroom floor, heater, insulation. The city is geocoded through Amazon Location Service and the profile is written to the table. A city the index cannot find is refused rather than guessed at. No editing rows by hand.
+
+**Sunday evening.** One sentence for the week, built from the nights already stored: how many were below the minimum, which one was the coldest and what it was, how many times she pressed, and whether the ladder ever had to fire. It reads like the daily sentence because it is made the same way, and it is a page of its own, linked from the child screen.
 
 The sentence is generated from the forecast, the parent's lung condition, the house and yesterday's press. It is written by Amazon Bedrock (Nova Lite) from that structured context, with a deterministic template as the fallback so the 6am message never fails.
 
@@ -78,7 +80,7 @@ Every screen that shows a temperature says **estimated, not measured**, and the 
 | **API Gateway (HTTP API)** | both screens, the press, the spoken reply, the audio, onboarding, the demo triggers |
 | **Bedrock (Nova Lite)** | turns the structured context into the one sentence, strict output, validated |
 | **Bedrock Guardrails** | blocks clinical advice in the generated sentence |
-| **EventBridge Scheduler** | `cron(0 6 * * ? *)`, `cron(0 22 * * ? *)`, `cron(0 0 * * ? *)`, timezone Asia/Kolkata |
+| **EventBridge Scheduler** | `cron(0 6 * * ? *)`, `cron(0 22 * * ? *)`, `cron(0 0 * * ? *)`, `cron(0 19 ? * SUN *)`, timezone Asia/Kolkata |
 | **Step Functions** | the ladder: pressed, stop; absent, nudge; still absent at midnight, one different second message |
 | **Transcribe** | the parent saying "I'm warm" instead of tapping, one job per clip, in their language code |
 | **Polly** | the voice reminder, returned as mp3 the parent screen plays |
@@ -123,11 +125,13 @@ Demo triggers on the child screen call the same Lambda and the same state machin
 | `GET /` | child screen |
 | `GET /parent` | parent screen |
 | `GET /new.html` | add a parent |
+| `GET /week.html` | this week, the Sunday summary |
 | `GET /api/state?parent=amma` | everything both screens render |
 | `POST /api/press?parent=amma` | the parent pressed "I'm warm" |
 | `POST /api/voice?parent=amma` | a recorded clip, transcribed, pressed if it says warm |
 | `GET /api/audio?parent=amma` | today's voice reminder, mp3, `&stage=second` for the midnight one |
 | `POST /api/parents` | add a parent, geocode the city, write profile and house |
+| `GET /api/weekly?parent=amma` | the Sunday summary, built from the stored nights |
 | `GET /api/labels?parent=amma` | the parent screen's labels, translated |
 | `GET /api/runs` | recent job runs |
 | `POST /api/demo/morning` | run the real 6am Lambda now |
@@ -157,6 +161,7 @@ backend/api/handler.py             the screens, the JSON API, the voice reply, o
 frontend/child.html                the child screen
 frontend/parent.html               the parent screen
 frontend/new.html                  add a parent
+frontend/week.html                 this week, the Sunday summary
 infra/deploy.py                    everything above, idempotent
 docs/banner.png                    the banner
 docs/architecture.png              the diagram above
