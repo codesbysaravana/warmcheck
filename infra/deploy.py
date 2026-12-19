@@ -476,6 +476,11 @@ def ensure_web(api_url):
         body = open(os.path.join(ROOT, "frontend", src), encoding="utf-8").read().replace("__API_BASE__", api_url)
         s3.put_object(Bucket=BUCKET, Key=key, Body=body.encode(), ContentType="text/html; charset=utf-8",
                       CacheControl="no-cache")
+    og = os.path.join(ROOT, "docs", "og.png")
+    if os.path.exists(og):
+        with open(og, "rb") as f:
+            s3.put_object(Bucket=BUCKET, Key="og.png", Body=f.read(), ContentType="image/png",
+                          CacheControl="max-age=300")
     log("s3: screens uploaded to", BUCKET)
 
     oacs = cf.list_origin_access_controls().get("OriginAccessControlList", {}).get("Items", [])
