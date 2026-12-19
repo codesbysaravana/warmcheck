@@ -14,6 +14,13 @@ from warmcheck_core import (
 )
 
 
+
+try:  # X-Ray: subsegments for DynamoDB, Polly, Translate, Location and Bedrock
+    from aws_xray_sdk.core import patch_all
+    patch_all()
+except Exception:
+    pass
+
 def run_parent(profile, house):
     pid = profile["parent_id"]
     started = time.time()
