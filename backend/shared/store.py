@@ -102,6 +102,18 @@ def put_day(pid, date, **fields):
     return item
 
 
+def recent_days(pid, n=7):
+    """The last n day rows for a parent, newest first. Missing days are skipped."""
+    out = []
+    today = now_ist()
+    for i in range(n):
+        d = (today - timedelta(days=i)).strftime("%Y-%m-%d")
+        rec = get_day(pid, d)
+        if rec:
+            out.append(rec)
+    return out
+
+
 def yesterday_day(pid):
     y = (now_ist() - timedelta(days=1)).strftime("%Y-%m-%d")
     return get_day(pid, y)
