@@ -25,7 +25,9 @@ The person who needs to know this is not in the room. The parent will not instal
 
 **Child's phone** — today's sentence, large, and one line under it showing exactly what the sentence was built from: the forecast, the house, the condition, whether they pressed yesterday.
 
-The sentence is generated from tonight's forecast, the parent's lung condition, the house (floor, heater, insulation) and yesterday's press. It is written by Amazon Bedrock (Nova Lite) from that structured context, with a deterministic template as the fallback so the 6am message never fails.
+The sentence is generated from the forecast, the parent's lung condition, the house (floor, heater, insulation) and yesterday's press. It is written by Amazon Bedrock (Nova Lite) from that structured context, with a deterministic template as the fallback so the 6am message never fails.
+
+Tonight is not the only night. The 6am job reads the whole week of the forecast, estimates the room low for each night with the same model, and writes the sentence about the night that matters: if tonight is fine and Wednesday is the cold one, the sentence is about Wednesday. When several nights are bad it names the worst of them. The escalation at 10pm is always about tonight, because that is the night the parent is in.
 
 ### Two screens, nothing else
 
