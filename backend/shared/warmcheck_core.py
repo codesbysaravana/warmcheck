@@ -357,7 +357,21 @@ def _facts_line(ctx):
     )
 
 
-def compose_prompt(ctx, urgent=False):
+def compose_prompt(ctx, urgent=False, stage="nudge"):
+    if urgent and stage == "second":
+        return (
+            "You write ONE sentence for an adult child about their elderly parent's bedroom. "
+            "It is midnight. The 10pm message already went out and the parent still has not pressed. "
+            "This is the second and last check of the night.\n"
+            f"Facts: {_facts_line(ctx)}\n"
+            "Rules: exactly one sentence. Under 25 words. Plain English. No preamble, no quotes, no emoji, "
+            "no exclamation mark. It must be different from a repeat of the 10pm message: say this is the "
+            "second check and that midnight has passed, say the room temperature is an estimate, and name one "
+            "next step for the child that is not another reminder to the parent, such as going round or calling "
+            "a neighbour. Use the estimated room overnight low exactly as given, as a number with one decimal "
+            "place. Never give medical advice. Do not invent facts.\n"
+            "Sentence:"
+        )
     if urgent:
         return (
             "You write ONE sentence for an adult child about their elderly parent's bedroom tonight. "
@@ -383,7 +397,7 @@ def compose_prompt(ctx, urgent=False):
     )
 
 
-def fallback_sentence(ctx, urgent=False):
+def fallback_sentence(ctx, urgent=False, stage="nudge"):
     t = ctx["room_low_c"]
     name = ctx["parent_name"]
     obj = "him" if ctx["pronoun"] == "him" else "her"
@@ -391,6 +405,9 @@ def fallback_sentence(ctx, urgent=False):
     when = "tonight" if (not target or ctx.get("target_is_tonight")) else target.get("label", "this week")
     later = "" if when == "tonight" else when.capitalize() + " is the cold one: "
     when2 = " tonight" if when == "tonight" else ""
+    if urgent and stage == "second":
+        return (f"Second check on {name} at midnight: still no press, the room is estimated at {t}\u00b0C, "
+                f"so go round or call a neighbour rather than send another reminder.")
     if urgent:
         if t < THRESHOLDS["gold_2026_copd"]:
             return (f"No press from {name} by 10pm and the room is estimated at {t}\u00b0C, "
@@ -464,14 +481,14 @@ def _gemini_sentence(prompt, urgent, must_contain):
     raise RuntimeError("; ".join(errors) if errors else "gemini not configured")
 
 
-def generate_sentence(ctx, urgent=False):
+def generate_sentence(ctx, urgent=False, stage="nudge"):
     """Bedrock Nova, then Gemini, then the deterministic template.
 
     Every return records which provider actually wrote the sentence, so no screen
     can present one as the other.
     """
     started = time.time()
-    prompt = compose_prompt(ctx, urgent)
+    prompt = compose_prompt(ctx, urgent, stage)
     must = [str(ctx["room_low_c"])]
     target = ctx.get("target_night") or {}
     if target and not ctx.get("target_is_tonight"):
@@ -524,7 +541,7 @@ def generate_sentence(ctx, urgent=False):
         except Exception as e:
             errors.append("gemini: " + str(e)[:200])
 
-    return fallback_sentence(ctx, urgent), {
+    return fallback_sentence(ctx, urgent, stage), {
         "source": "fallback", "model": None, "region": None,
         "errors": errors, "error": errors[-1] if errors else "no provider",
         "latency_ms": int((time.time() - started) * 1000),
@@ -534,6 +551,7 @@ def generate_sentence(ctx, urgent=False):
 # ---------------------------------------------------------------------- voice
 REMINDER_TEXT_EN = {
     "escalation": "{name}, your room is estimated at {t} degrees tonight. Please switch the heater on and keep the room warm.",
+    "escalation_second": "{name}, this is the second check, it is past midnight and you have not pressed. The room is estimated at {t} degrees. If you are awake, please press the button or say that you are warm.",
     "morning": "{name}, your room is estimated at {t} degrees tonight.",
 }
 
@@ -542,7 +560,7 @@ def reminder_text_en(ctx, kind="escalation"):
     return REMINDER_TEXT_EN[kind].format(name=ctx["parent_name"], t=ctx["room_low_c"])
 
 
-def synthesize_reminder(ctx, lang):
+def synthesize_reminder(ctx, lang, kind="escalation"):
     """Polly mp3 for the parent's language, with the real language of the audio recorded.
 
     Text on the parent's screen is always translated by Amazon Translate. Audio is
@@ -550,7 +568,7 @@ def synthesize_reminder(ctx, lang):
     languages get the Hindi voice and the screen says so.
     """
     import boto3
-    english = reminder_text_en(ctx)
+    english = reminder_text_en(ctx, kind)
     try:
         text_local = translate_text(english, lang)
     except Exception as e:
