@@ -38,6 +38,7 @@
 <body>
 <div class="wrap">
   <div id="voice"></div>
+  <div id="voice2"></div>
   <h1 class="name" id="name">…</h1>
   <p class="sub">Tap once tonight, when your room is warm.</p>
   <div class="press">
@@ -89,6 +90,21 @@ function render(s){
       (s.escalated.has_audio ? '<button class="play" onclick="playAudio()">▶ Play reminder · ' + label + '</button>' : '') +
       '<audio id="audio" src="' + API + '/api/audio?parent=' + encodeURIComponent(parentId) + '&t=' + Date.now() + '" preload="auto"></audio></div>';
   } else { v.innerHTML = ""; }
+
+  const v2 = document.getElementById("voice2");
+  const e2 = s.escalated_second || {};
+  if (e2.at){
+    const label2 = e2.voice_label || "voice";
+    v2.innerHTML = '<div class="voice"><div class="tag">' + (e2.language_name || "") + ' reminder · second check</div>' +
+      '<div class="txt">' + (e2.text_local || e2.sentence || "") + '</div>' +
+      (e2.has_audio ? '<button class="play" onclick="playAudio2()">▶ Play second reminder · ' + label2 + '</button>' : '') +
+      '<audio id="audio2" src="' + API + '/api/audio?stage=second&parent=' + encodeURIComponent(parentId) + '&t=' + Date.now() + '" preload="auto"></audio></div>';
+  } else { v2.innerHTML = ""; }
+}
+
+function playAudio2(){
+  const a = document.getElementById("audio2");
+  if (a) a.play();
 }
 
 function playAudio(){
