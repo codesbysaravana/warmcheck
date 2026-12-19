@@ -15,6 +15,13 @@ from warmcheck_core import (
 )
 
 
+
+try:  # X-Ray: subsegments for DynamoDB, Polly, Translate, Location and Bedrock
+    from aws_xray_sdk.core import patch_all
+    patch_all()
+except Exception:
+    pass
+
 def handler(event, context):
     event = event or {}
     pid = event.get("parentId") or "amma"
@@ -38,7 +45,7 @@ def handler(event, context):
         ctx = build_context(profile, house, overnight_stats(forecast, air), (yday or {}).get("pressed_at"))
 
     text, meta = generate_sentence(ctx, urgent=True)
-    audio, audio_meta = synthesize_reminder(ctx, profile.get("language", "hi"))
+    audio, audio_meta = synthesize_reminder(ctx, ctx.get("language") or "hi")
 
     fields = {
         "escalated_at": iso(now_ist()),
@@ -54,8 +61,9 @@ def handler(event, context):
     result = {
         "escalated": True, "parent_id": pid, "date": date,
         "sentence": text, "source": meta["source"], "error": meta.get("error"),
-        "audio_lang": (audio_meta or {}).get("lang"), "audio_bytes": len(audio) if audio else 0,
-        "audio_tried": (audio_meta or {}).get("tried"), "audio_text": (audio_meta or {}).get("text"),
+        "voice_lang": (audio_meta or {}).get("voice_lang"), "audio_bytes": len(audio) if audio else 0,
+        "audio_tried": (audio_meta or {}).get("tried"), "text_local": (audio_meta or {}).get("text"),
+        "spoken_text": (audio_meta or {}).get("spoken_text"), "language": (ctx or {}).get("language"),
         "took_ms": int((time.time() - started) * 1000),
     }
     store.record_run("escalation", "ok", result)
