@@ -407,7 +407,7 @@ def ensure_api(lambda_arn):
 
     routes = [("GET", "/"), ("GET", "/parent"), ("GET", "/api/state"), ("POST", "/api/press"),
               ("GET", "/api/audio"), ("POST", "/api/voice"), ("POST", "/api/parents"), ("GET", "/api/runs"),
-              ("GET", "/api/health"),
+              ("GET", "/api/health"), ("GET", "/api/weekly"),
               ("GET", "/api/labels"),
               ("POST", "/api/demo/morning"), ("POST", "/api/demo/escalate"), ("POST", "/api/demo/reset")]
     existing = {(r["RouteKey"]) for r in apig.get_routes(ApiId=api_id)["Items"]}
@@ -472,7 +472,7 @@ def ensure_web(api_url):
         s3.create_bucket(**kwargs)
         log("s3: bucket created", BUCKET)
 
-    for src, key in (("child.html", "index.html"), ("parent.html", "parent.html"), ("new.html", "new.html")):
+    for src, key in (("child.html", "index.html"), ("parent.html", "parent.html"), ("new.html", "new.html"), ("week.html", "week.html")):
         body = open(os.path.join(ROOT, "frontend", src), encoding="utf-8").read().replace("__API_BASE__", api_url)
         s3.put_object(Bucket=BUCKET, Key=key, Body=body.encode(), ContentType="text/html; charset=utf-8",
                       CacheControl="no-cache")
@@ -629,6 +629,9 @@ def main():
     ensure_schedule("warmcheck-escalation-2200", "cron(0 22 * * ? *)", sm_arn, sched_role,
                     {"parentIds": [p["parent_id"] for p in PARENTS], "stage": "nudge"},
                     "Warmcheck 10pm nudge for every parent who has not pressed")
+    ensure_schedule("warmcheck-weekly-1900", "cron(0 19 ? * SUN *)", morning_arn, sched_role,
+                    {"source": "scheduler", "kind": "weekly"},
+                    "Warmcheck Sunday evening summary of the nights already stored")
     ensure_schedule("warmcheck-escalation-0000", "cron(0 0 * * ? *)", sm_arn, sched_role,
                     {"parentIds": [p["parent_id"] for p in PARENTS], "stage": "second"},
                     "Warmcheck midnight second check, the last message of the night")
