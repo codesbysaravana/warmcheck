@@ -1,0 +1,69 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+  *{box-sizing:border-box;margin:0}
+  body{width:1200px;height:830px;background:#F5F0E6;color:#1B1714;padding:44px 52px;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  h2{font-family:Georgia,serif;font-weight:400;font-size:34px;margin-bottom:6px}
+  .sub{font-size:17px;color:#6E6459;margin-bottom:26px}
+  .lane{display:grid;grid-template-columns:210px 36px 1fr;align-items:center;margin-bottom:18px}
+  .who{font-size:15px;color:#6E6459}
+  .arrow{font-size:26px;color:#B2452C;text-align:center}
+  .flow{display:flex;align-items:center;gap:9px}
+  .box{border:1px solid #E3D9C9;background:#FFFCF6;border-radius:12px;padding:12px 13px;min-width:0;flex:1}
+  .box .t{font-size:14.5px;font-weight:600}
+  .box .d{font-size:12px;color:#6E6459;margin-top:3px;line-height:1.35}
+  .box.aws{border-color:#C9B9A2}
+  .box.hot{border-color:#B2452C}
+  .box.hot .t{color:#B2452C}
+  .small{font-size:18px;color:#B2452C}
+  .note{margin-top:20px;font-size:14px;color:#6E6459;line-height:1.6;border-top:1px solid #E3D9C9;padding-top:16px}
+  .mono{font-family:ui-monospace,Menlo,monospace;font-size:12.5px;color:#1B1714}
+</style></head><body>
+  <h2>How a sentence is made, and what happens when nobody answers</h2>
+  <div class="sub">Everything below runs in ap-south-1. Two schedules, one state machine, one table.</div>
+
+  <div class="lane">
+    <div class="who">06:00 IST daily</div><div class="arrow">→</div>
+    <div class="flow">
+      <div class="box aws"><div class="t">EventBridge Scheduler</div><div class="d">cron(0 6 * * ? *)</div></div>
+      <div class="small">→</div>
+      <div class="box"><div class="t">Lambda · morning</div><div class="d">week of forecast, room estimate</div></div>
+      <div class="small">→</div>
+      <div class="box hot"><div class="t">Bedrock Nova Lite</div><div class="d">one sentence, validated</div></div>
+      <div class="small">→</div>
+      <div class="box aws"><div class="t">DynamoDB</div><div class="d">DAY#date</div></div>
+    </div>
+  </div>
+
+  <div class="lane">
+    <div class="who">22:00 and 00:00</div><div class="arrow">→</div>
+    <div class="flow">
+      <div class="box aws"><div class="t">Scheduler ×2</div><div class="d">nudge, second check</div></div>
+      <div class="small">→</div>
+      <div class="box"><div class="t">Step Functions</div><div class="d">Map over parents, pressed?</div></div>
+      <div class="small">→</div>
+      <div class="box"><div class="t">Lambda · escalate</div><div class="d">urgent sentence</div></div>
+      <div class="small">→</div>
+      <div class="box aws"><div class="t">Translate + Polly</div><div class="d">her language, mp3</div></div>
+    </div>
+  </div>
+
+  <div class="lane">
+    <div class="who">when a screen opens</div><div class="arrow">→</div>
+    <div class="flow">
+      <div class="box"><div class="t">S3 website</div><div class="d">child, parent, add a parent</div></div>
+      <div class="small">→</div>
+      <div class="box aws"><div class="t">API Gateway</div><div class="d">HTTP API</div></div>
+      <div class="small">→</div>
+      <div class="box"><div class="t">Lambda · api</div><div class="d">state, press, voice, audio</div></div>
+      <div class="small">→</div>
+      <div class="box aws"><div class="t">Transcribe</div><div class="d">“I'm warm”, spoken</div></div>
+    </div>
+  </div>
+
+  <div class="note">
+    <span class="mono">Open-Meteo</span> forecast and air quality · <span class="mono">Location Service</span> geocodes the city when a parent is added ·
+    <span class="mono">Bedrock Guardrails</span> block clinical advice · <span class="mono">Gemini</span> sits behind Bedrock and is recorded per sentence when it writes one ·
+    <span class="mono">CloudWatch</span> keeps the logs, the dashboard and the execution history.<br>
+    Indoor temperature is modelled, never measured: outdoor minimum + thermal base + floor + insulation + heater, clamped. Every screen says so.
+  </div>
+</body></html>
