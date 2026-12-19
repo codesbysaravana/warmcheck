@@ -28,10 +28,15 @@ BEDROCK_REGIONS = [r.strip() for r in os.environ.get(
 MODEL_BY_REGION = {"ap-south-1": "apac.amazon.nova-lite-v1:0"}
 POLLY_REGION = os.environ.get("POLLY_REGION", "ap-south-1")
 
+# Tonight is not the only night: the sentence is written about the night that matters
+# in the next week, not always about tonight.
+LOOKAHEAD_DAYS = int(os.environ.get("LOOKAHEAD_DAYS", "8"))
+LOOKAHEAD_NIGHTS = int(os.environ.get("LOOKAHEAD_NIGHTS", "7"))
+
 # Clinical thresholds. Every one of these is quoted in docs/sources.md and
 # shown in the UI where it is used.
 THRESHOLDS = {
-    "gold_2026_copd": 18.0,      # GOLD 2026 report, p.56: bedroom >18C in cold weather for COPD
+    "gold_2026_copd": 18.0,      # GOLD 2026 report, p.57: bedroom >18C in cold weather for COPD
     "who_housing": 18.0,         # WHO housing and health guidelines: 18C minimum, higher for older/cardiorespiratory
     "mu_2017_copd": 18.2,        # Mu et al 2017, 106 COPD patients: >=18.2C and RH <70%
     "mu_2017_rh_max": 70.0,
@@ -61,6 +66,8 @@ VOICES = {
 
 LOCATION_INDEX = os.environ.get("PLACE_INDEX", "warmcheck-places")
 TRANSLATE_REGION = os.environ.get("TRANSLATE_REGION", "ap-south-1")
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+GEMINI_MODELS = [m.strip() for m in os.environ.get("GEMINI_MODELS", "gemini-3-flash-preview").split(",") if m.strip()]
 GUARDRAIL_ID = os.environ.get("GUARDRAIL_ID", "")
 GUARDRAIL_VERSION = os.environ.get("GUARDRAIL_VERSION", "DRAFT")
 
@@ -116,12 +123,12 @@ def _get_json(url, timeout=9):
         return json.loads(r.read().decode())
 
 
-def fetch_forecast(lat, lon, tz="Asia/Kolkata"):
+def fetch_forecast(lat, lon, tz="Asia/Kolkata", days=None):
     q = urllib.parse.urlencode({
         "latitude": lat, "longitude": lon,
         "hourly": "temperature_2m,relative_humidity_2m,wind_speed_10m",
-        "daily": "sunrise,sunset,temperature_2m_min",
-        "timezone": tz, "forecast_days": 2,
+        "daily": "sunrise,sunset,temperature_2m_min,temperature_2m_max,precipitation_probability_max,wind_speed_10m_max",
+        "timezone": tz, "forecast_days": days or LOOKAHEAD_DAYS,
     })
     return _get_json("https://api.open-meteo.com/v1/forecast?" + q)
 
@@ -203,11 +210,75 @@ def band_for(room_low_c):
     return "ok"
 
 
-def build_context(profile, house, stats, pressed_yesterday_at=None):
+def night_label(date_iso, today_iso):
+    """Tonight, tomorrow night, or the weekday name."""
+    if date_iso == today_iso:
+        return "tonight"
+    tomorrow = (datetime.strptime(today_iso, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
+    if date_iso == tomorrow:
+        return "tomorrow night"
+    return datetime.strptime(date_iso, "%Y-%m-%d").strftime("%A") + " night"
+
+
+def lookahead(forecast, air, house, today=None):
+    """Estimate every night in the forecast and pick the one that matters.
+
+    Same model as tonight, one row per night. If no night is below the watch band the
+    target is tonight and the band is ok, which is what the quiet rule reads.
+    """
+    today = today or date_str()
+    nights = []
+    for i in range(LOOKAHEAD_NIGHTS):
+        d = (datetime.strptime(today, "%Y-%m-%d") + timedelta(days=i)).strftime("%Y-%m-%d")
+        try:
+            st = overnight_stats(forecast, air, d)
+        except Exception:
+            continue
+        if st.get("outdoor_min_c") is None:
+            continue
+        room, breakdown = estimate_room_low(st["outdoor_min_c"], house["heater"], house["floor"], house["insulation"])
+        nights.append({
+            "date": d,
+            "label": night_label(d, today),
+            "weekday": datetime.strptime(d, "%Y-%m-%d").strftime("%A"),
+            "outdoor_min_c": st["outdoor_min_c"],
+            "room_low_c": room,
+            "band": band_for(room),
+            "wind_kmh": st.get("wind_max_kmh"),
+            "humidity_pct": st.get("humidity_mean"),
+            "breakdown": breakdown,
+        })
+    if not nights:
+        return {"nights": [], "tonight": None, "target": None, "today": today, "horizon": 0}
+    tonight = nights[0]
+    bad = [n for n in nights if n["band"] != "ok"]
+    # Worst night wins; ties go to the earlier night so the warning is not delayed.
+    target = min(bad, key=lambda n: (n["room_low_c"], n["date"])) if bad else tonight
+    keep = ("date", "label", "weekday", "room_low_c", "outdoor_min_c", "band")
+    return {
+        "today": today,
+        "tonight": {k: tonight[k] for k in keep},
+        "target": {k: target[k] for k in keep},
+        "target_is_tonight": target["date"] == tonight["date"],
+        "bad_nights": len(bad),
+        "worst_room_low_c": min(n["room_low_c"] for n in nights),
+        "horizon": len(nights),
+        "nights": [{k: n[k] for k in keep} for n in nights],
+    }
+
+
+def build_context(profile, house, stats, pressed_yesterday_at=None, outlook=None):
     room_low, breakdown = estimate_room_low(
         stats["outdoor_min_c"], house["heater"], house["floor"], house["insulation"]
     )
-    return {
+    target = (outlook or {}).get("target")
+    if target:
+        # The night the sentence is about, which is not always tonight.
+        room_low, breakdown = estimate_room_low(
+            target["outdoor_min_c"], house["heater"], house["floor"], house["insulation"]
+        )
+        stats = dict(stats, outdoor_min_c=target["outdoor_min_c"])
+    ctx = {
         "parent_name": profile["name"],
         "age": profile["age"],
         "condition": profile["condition"],
@@ -231,18 +302,58 @@ def build_context(profile, house, stats, pressed_yesterday_at=None):
         "estimate_note": "estimated from the forecast and the house profile, not measured",
         "window": {"start": stats["window_start"], "end": stats["window_end"]},
     }
+    if outlook:
+        ctx.update({
+            "target_night": target,
+            "target_is_tonight": bool(outlook.get("target_is_tonight")),
+            "tonight": outlook.get("tonight"),
+            "nights": outlook.get("nights") or [],
+            "bad_nights": outlook.get("bad_nights"),
+            "horizon": outlook.get("horizon"),
+        })
+    return ctx
+
+
+def focus_tonight(ctx):
+    """The escalation is about the night in progress, not the coldest night of the week."""
+    out = dict(ctx)
+    ton = ctx.get("tonight")
+    if not ton:
+        return out
+    room, breakdown = estimate_room_low(ton["outdoor_min_c"], ctx["heater"], ctx["floor"], ctx["insulation"])
+    band = band_for(room)
+    out.update({
+        "room_low_c": room,
+        "outdoor_min_c": ton["outdoor_min_c"],
+        "band": band,
+        "estimate_breakdown": breakdown,
+        "target_night": {"date": ton["date"], "label": "tonight", "weekday": ton["weekday"],
+                         "room_low_c": room, "outdoor_min_c": ton["outdoor_min_c"], "band": band},
+        "target_is_tonight": True,
+    })
+    return out
 
 
 # ------------------------------------------------------------------ sentences
 def _facts_line(ctx):
     heater = "heater on" if ctx["heater"] else "no heater"
     pressed = "pressed yesterday" if ctx["pressed_yesterday"] else "did not press yesterday"
+    target = ctx.get("target_night") or {}
+    night = ""
+    if target:
+        night = (f"The night this sentence is about is {target['label']} ({target['date']}, "
+                 f"{target['weekday']}), the worst of the next {ctx.get('horizon') or 7} nights. ")
+        tonight = ctx.get("tonight") or {}
+        if not ctx.get("target_is_tonight") and tonight:
+            night += (f"Tonight itself is only estimated at {tonight['room_low_c']} \u00b0C, "
+                      f"which is not the night that matters. ")
     return (
         f"Parent {ctx['parent_name']}, age {ctx['age']}, has {ctx['condition']}. City {ctx['city']}. "
-        f"Forecast overnight low {ctx['outdoor_min_c']} C, humidity {ctx['humidity_pct']}%, pm2.5 {ctx['pm25']}. "
+        f"{night}"
+        f"Forecast overnight low for that night {ctx['outdoor_min_c']} \u00b0C, humidity {ctx['humidity_pct']}%, pm2.5 {ctx['pm25']}. "
         f"Room on floor {ctx['floor']}, {heater}, {ctx['insulation']} insulation. "
-        f"Estimated room overnight low {ctx['room_low_c']} C (an estimate, there is no sensor). "
-        f"Clinical minimum for COPD is 18 C. {pressed}."
+        f"Estimated room overnight low {ctx['room_low_c']} \u00b0C (an estimate, there is no sensor). "
+        f"Clinical minimum for COPD is 18 \u00b0C. {pressed}."
     )
 
 
@@ -255,7 +366,8 @@ def compose_prompt(ctx, urgent=False):
             "Rules: exactly one sentence. Under 25 words. Plain English. No preamble, no quotes, no emoji, "
             "no exclamation mark. Say the room temperature is an estimate. Say the parent has not pressed tonight. "
             "If the estimate is below 18 C name one action about the room; if it is at or above 18 C ask for a "
-            "check-in call instead of a heating action. Never give medical advice. Do not invent facts.\n"
+            "check-in call instead of a heating action. Use the estimated room overnight low exactly as given, "
+            "as a number with one decimal place. Never give medical advice. Do not invent facts.\n"
             "Sentence:"
         )
     return (
@@ -263,7 +375,10 @@ def compose_prompt(ctx, urgent=False):
         f"Facts: {_facts_line(ctx)}\n"
         "Rules: exactly one sentence. Under 30 words. Plain English. No preamble, no quotes, no emoji, "
         "no exclamation mark. Say the room temperature is an estimate. If the estimate is below 18 C, "
-        "name one concrete action. Do not invent facts.\n"
+        "name one concrete action. Use the estimated room overnight low exactly as given, as a number with "
+        "one decimal place; never round it or invent a different number. Name the night the sentence is about: "
+        "say 'tonight' only if it is tonight, otherwise say the weekday and the word night, for example "
+        "'Thursday night'. Do not invent facts.\n"
         "Sentence:"
     )
 
@@ -272,6 +387,10 @@ def fallback_sentence(ctx, urgent=False):
     t = ctx["room_low_c"]
     name = ctx["parent_name"]
     obj = "him" if ctx["pronoun"] == "him" else "her"
+    target = ctx.get("target_night") or {}
+    when = "tonight" if (not target or ctx.get("target_is_tonight")) else target.get("label", "this week")
+    later = "" if when == "tonight" else when.capitalize() + " is the cold one: "
+    when2 = " tonight" if when == "tonight" else ""
     if urgent:
         if t < THRESHOLDS["gold_2026_copd"]:
             return (f"No press from {name} by 10pm and the room is estimated at {t}\u00b0C, "
@@ -283,16 +402,25 @@ def fallback_sentence(ctx, urgent=False):
                 f"minimum, so a quick call to check {obj} is alright.")
     if ctx["band"] == "cold":
         action = "keep the heater on all night" if ctx["heater"] else "switch the heater on before bed"
-        return f"{name}'s room is estimated at {t}\u00b0C tonight, below the 18\u00b0C minimum for COPD, so ask {obj} to {action}."
+        return f"{later}{name}'s room is estimated at {t}\u00b0C{when2}, below the 18\u00b0C minimum for COPD, so ask {obj} to {action}."
     if ctx["band"] == "watch":
-        return f"{name}'s room is estimated at {t}\u00b0C tonight, just above the 18\u00b0C minimum for COPD, worth a call to check the heater."
+        return f"{later}{name}'s room is estimated at {t}\u00b0C{when2}, just above the 18\u00b0C minimum for COPD, worth a call to check the heater."
     return f"{name}'s room is estimated at {t}\u00b0C tonight, above the 18\u00b0C minimum for COPD, nothing needed tonight."
 
 
-def _valid_sentence(text, urgent=False):
+def _valid_sentence(text, urgent=False, must_contain=None):
+    """must_contain is a string, or a list of groups where each group is a tuple of alternatives."""
     t = " ".join(text.split())
     if not t:
         return False, "empty"
+    if not t.rstrip().endswith((".", "!", "?")):
+        return False, "truncated"
+    if must_contain:
+        groups = must_contain if isinstance(must_contain, list) else [must_contain]
+        for group in groups:
+            alts = group if isinstance(group, (list, tuple)) else (group,)
+            if not any(str(a) in t for a in alts):
+                return False, "missing " + str(alts[0])
     if len(t.split()) > (25 if urgent else 30):
         return False, "too long"
     if any(ch in t for ch in "\U0001F600\U0001F642\u2764\U0001F525\u26A0"):
@@ -301,56 +429,104 @@ def _valid_sentence(text, urgent=False):
     for bad in ("sure,", "here is", "here's", "certainly", "as an ai"):
         if low.startswith(bad):
             return False, "preamble"
+    # The guardrail covers Bedrock. Gemini and the template get the same rule here:
+    # no clinical advice, in any provider's words.
+    for bad in ("medication", "medicine", "inhaler", "dose", " mg", "prescription", "treatment",
+                "manage her copd", "manage his copd", "manage the copd", "diagnos"):
+        if bad in low:
+            return False, "clinical advice"
     return True, "ok"
 
 
-def generate_sentence(ctx, urgent=False):
-    """Bedrock Nova first, deterministic string if every region refuses.
+def _gemini_sentence(prompt, urgent, must_contain):
+    """Gemini through the plain REST endpoint, no SDK."""
+    import json as _json
+    import urllib.request as _req
+    errors = []
+    for model in GEMINI_MODELS:
+        body = _json.dumps({
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"temperature": 0.3, "maxOutputTokens": 600, "thinkingConfig": {"thinkingBudget": 0}},
+        }).encode()
+        url = ("https://generativelanguage.googleapis.com/v1beta/models/" + model +
+               ":generateContent?key=" + GEMINI_API_KEY)
+        try:
+            r = _req.Request(url, data=body, headers={"Content-Type": "application/json"})
+            with _req.urlopen(r, timeout=20) as resp:
+                d = _json.loads(resp.read().decode())
+            text = d["candidates"][0]["content"]["parts"][0]["text"].strip().strip('"').strip()
+            ok, why = _valid_sentence(text, urgent, must_contain)
+            if not ok:
+                raise ValueError("invalid model output: " + why)
+            return text, model
+        except Exception as e:
+            errors.append(f"{model}: {type(e).__name__}: {str(e)[:180]}")
+    raise RuntimeError("; ".join(errors) if errors else "gemini not configured")
 
-    The account's Bedrock access can be gated ("your account is currently being
-    verified"), so each region is tried once and the failure of every region is
-    recorded with the sentence. The fallback is a plain template: same facts,
-    no model.
+
+def generate_sentence(ctx, urgent=False):
+    """Bedrock Nova, then Gemini, then the deterministic template.
+
+    Every return records which provider actually wrote the sentence, so no screen
+    can present one as the other.
     """
     started = time.time()
+    prompt = compose_prompt(ctx, urgent)
+    must = [str(ctx["room_low_c"])]
+    target = ctx.get("target_night") or {}
+    if target and not ctx.get("target_is_tonight"):
+        # A sentence about another night has to say which night it is about.
+        alts = (target["weekday"], target["weekday"][:3])
+        if target.get("label") == "tomorrow night":
+            alts = alts + ("tomorrow",)
+        must.append(alts)
     errors = []
+
     try:
         import boto3
     except Exception as e:  # pragma: no cover
-        return fallback_sentence(ctx, urgent), {"source": "fallback", "errors": [str(e)], "latency_ms": 0}
-    prompt = compose_prompt(ctx, urgent)
-    for region in BEDROCK_REGIONS:
-        model = MODEL_BY_REGION.get(region, BEDROCK_MODEL)
+        boto3 = None
+        errors.append("boto3: " + str(e))
+
+    if boto3:
+        for region in BEDROCK_REGIONS:
+            model = MODEL_BY_REGION.get(region, BEDROCK_MODEL)
+            t0 = time.time()
+            try:
+                client = boto3.client("bedrock-runtime", region_name=region)
+                resp = client.converse(
+                    modelId=model,
+                    messages=[{"role": "user", "content": [{"text": prompt}]}],
+                    inferenceConfig={"maxTokens": 160, "temperature": 0.3, "topP": 0.9},
+                    **({"guardrailConfig": {"guardrailIdentifier": GUARDRAIL_ID, "guardrailVersion": GUARDRAIL_VERSION}}
+                       if GUARDRAIL_ID else {}),
+                )
+                text = resp["output"]["message"]["content"][0]["text"].strip().strip('"').strip()
+                ok, why = _valid_sentence(text, urgent, must)
+                if not ok:
+                    raise ValueError("invalid model output: " + why)
+                return text, {
+                    "source": "bedrock", "model": model, "region": region,
+                    "usage": resp.get("usage"), "latency_ms": int((time.time() - t0) * 1000),
+                    "tried": errors,
+                }
+            except Exception as e:
+                errors.append(f"bedrock {region}: {type(e).__name__}: {str(e)[:150]}")
+
+    if GEMINI_API_KEY:
         t0 = time.time()
         try:
-            client = boto3.client("bedrock-runtime", region_name=region)
-            resp = client.converse(
-                modelId=model,
-                messages=[{"role": "user", "content": [{"text": prompt}]}],
-                inferenceConfig={"maxTokens": 160, "temperature": 0.3, "topP": 0.9},
-                **({"guardrailConfig": {"guardrailIdentifier": GUARDRAIL_ID, "guardrailVersion": GUARDRAIL_VERSION}}
-                   if GUARDRAIL_ID else {}),
-            )
-            text = resp["output"]["message"]["content"][0]["text"].strip().strip('"').strip()
-            ok, why = _valid_sentence(text, urgent)
-            if not ok:
-                raise ValueError("invalid model output: " + why)
+            text, model = _gemini_sentence(prompt, urgent, must)
             return text, {
-                "source": "bedrock",
-                "model": model,
-                "region": region,
-                "usage": resp.get("usage"),
-                "latency_ms": int((time.time() - t0) * 1000),
-                "tried": errors,
+                "source": "gemini", "model": model, "region": "generativelanguage",
+                "latency_ms": int((time.time() - t0) * 1000), "tried": errors,
             }
         except Exception as e:
-            errors.append(f"{region}: {type(e).__name__}: {str(e)[:180]}")
+            errors.append("gemini: " + str(e)[:200])
+
     return fallback_sentence(ctx, urgent), {
-        "source": "fallback",
-        "model": None,
-        "region": None,
-        "errors": errors,
-        "error": errors[-1] if errors else "unknown",
+        "source": "fallback", "model": None, "region": None,
+        "errors": errors, "error": errors[-1] if errors else "no provider",
         "latency_ms": int((time.time() - started) * 1000),
     }
 
