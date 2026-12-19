@@ -406,7 +406,8 @@ def ensure_api(lambda_arn):
         log("apigateway: created integration")
 
     routes = [("GET", "/"), ("GET", "/parent"), ("GET", "/api/state"), ("POST", "/api/press"),
-              ("GET", "/api/audio"), ("POST", "/api/voice"), ("GET", "/api/runs"), ("GET", "/api/health"),
+              ("GET", "/api/audio"), ("POST", "/api/voice"), ("POST", "/api/parents"), ("GET", "/api/runs"),
+              ("GET", "/api/health"),
               ("GET", "/api/labels"),
               ("POST", "/api/demo/morning"), ("POST", "/api/demo/escalate"), ("POST", "/api/demo/reset")]
     existing = {(r["RouteKey"]) for r in apig.get_routes(ApiId=api_id)["Items"]}
@@ -471,7 +472,7 @@ def ensure_web(api_url):
         s3.create_bucket(**kwargs)
         log("s3: bucket created", BUCKET)
 
-    for src, key in (("child.html", "index.html"), ("parent.html", "parent.html")):
+    for src, key in (("child.html", "index.html"), ("parent.html", "parent.html"), ("new.html", "new.html")):
         body = open(os.path.join(ROOT, "frontend", src), encoding="utf-8").read().replace("__API_BASE__", api_url)
         s3.put_object(Bucket=BUCKET, Key=key, Body=body.encode(), ContentType="text/html; charset=utf-8",
                       CacheControl="no-cache")
