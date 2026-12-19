@@ -9,8 +9,8 @@ import time
 
 import store
 from warmcheck_core import (
-    build_context, date_str, fetch_air, fetch_forecast, generate_sentence, iso,
-    lookahead, now_ist, overnight_stats,
+    build_context, build_week_context, date_str, fetch_air, fetch_forecast, generate_sentence,
+    generate_week_sentence, iso, lookahead, now_ist, overnight_stats,
 )
 
 
@@ -50,8 +50,32 @@ def run_parent(profile, house):
     }
 
 
+def run_week(profile):
+    """Sunday evening: the same stored nights, summarised in one plain sentence."""
+    pid = profile["parent_id"]
+    days = store.recent_days(pid, 7)
+    w = build_week_context(profile, days)
+    text, meta = generate_week_sentence(w)
+    store.put({"pk": "PARENT#" + pid, "sk": "WEEKLY#" + date_str(), "parent_id": pid,
+               "date": date_str(), "sentence": text, "sentence_meta": meta,
+               "generated_at": iso(now_ist()), "week": {k: v for k, v in w.items() if k != "nights"}})
+    return {"parent_id": pid, "sentence": text, "source": meta.get("source"), "error": meta.get("error"),
+            "nights_known": w["nights_known"], "cold_nights": w["cold_nights"], "presses": w["presses"]}
+
+
 def handler(event, context):
     event = event or {}
+    if (event.get("kind") or "") == "weekly":
+        results = []
+        for profile in store.list_parents():
+            try:
+                results.append(run_week(profile))
+            except Exception as e:
+                results.append({"parent_id": profile.get("parent_id"), "error": f"{type(e).__name__}: {str(e)[:200]}"})
+        store.record_run("weekly", "ok" if all("error" not in r for r in results) else "partial",
+                         {"trigger": event.get("source", "unknown"), "results": results})
+        print(json.dumps({"event": "weekly_summary", "results": results}))
+        return {"ok": True, "ran_at": iso(now_ist()), "results": results}
     parents = store.list_parents()
     only = event.get("parentId")
     if only:
