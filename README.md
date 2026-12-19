@@ -83,13 +83,29 @@ CloudWatch: log groups, a dashboard, and the Step Functions execution history
 | **EventBridge Scheduler** | `cron(0 6 * * ? *)` and `cron(0 22 * * ? *)`, timezone Asia/Kolkata |
 | **Step Functions** | the 10pm decision: press present → stop, absent → escalate |
 | **Polly** | the voice reminder, returned as mp3 the parent screen plays |
+| **Amazon Translate** | the parent's sentence and button labels, in the language of their city |
+| **Amazon Location Service** | geocodes the city to coordinates when a parent is added |
+| **S3** | hosts the two screens (the API stays on API Gateway) |
+| **X-Ray** | traces the Lambda, DynamoDB, Polly, Translate and Location calls |
+| **Bedrock Guardrails** | a guardrail that blocks clinical advice in the generated sentence |
 | **CloudWatch** | log groups (7-day retention), a dashboard, execution history for the video |
 
 ## Live
 
-- Child screen: https://vz4qbnc1a0.execute-api.ap-south-1.amazonaws.com/
-- Parent screen: https://vz4qbnc1a0.execute-api.ap-south-1.amazonaws.com/parent
-- A second parent, Tamil, in Ooty: append `?parent=thatha` to either URL
+- Child screen: http://warmcheck-web-021461613547.s3-website.ap-south-1.amazonaws.com/
+- Parent screen: http://warmcheck-web-021461613547.s3-website.ap-south-1.amazonaws.com/parent.html
+- Tamil parent in Ooty: append `?parent=thatha`
+- Bengali parent in Kolkata: append `?parent=dida`
+- API: https://vz4qbnc1a0.execute-api.ap-south-1.amazonaws.com
+
+## Languages
+
+The parent's language comes from their city: Tamil in Ooty and Coimbatore, Bengali in
+Kolkata, Malayalam in Kochi, Kannada in Bengaluru, Telugu in Hyderabad, Marathi in Pune,
+Gujarati in Ahmedabad, Punjabi in Amritsar, Hindi in the north. The sentence is written in
+English for the child and translated with Amazon Translate for the parent's screen and voice.
+The audio actually available per language, measured rather than assumed, is in
+[`docs/languages.md`](docs/languages.md).
 
 ## Run it yourself
 
@@ -122,10 +138,11 @@ Demo triggers on the child screen call the same Lambda and the same state machin
 
 Honest list, because the judges only see three minutes:
 
-- **Real**: the forecast and air quality (Open-Meteo), the room estimate arithmetic, the press, the DynamoDB writes, the 6am and 10pm schedules, the Step Functions decision, the Polly audio, the API.
+- **Real**: the forecast and air quality (Open-Meteo), the geocoded city (Location Service), the room estimate arithmetic, the press, the DynamoDB writes, the 6am and 10pm schedules, the Step Functions decision, the translation (Translate), the Polly audio, the X-Ray traces, the API.
 - **Estimated**: the indoor temperature. Always labelled. Never presented as a measurement.
 - **Model**: each sentence records whether Bedrock or the template wrote it, the model id, the region and the latency. The child screen shows it under "How this sentence was made". If the account's Bedrock access is gated, every sentence is the template and the UI says `deterministic fallback` with the Bedrock error.
 - **Voice**: Hindi (Polly Kajal, neural) is real audio. Tamil is a Polly limitation on this account, not a length or engine problem: a 7-character Tamil input and a 132-character one both come back as the same 4,940-byte, 0.8-second clip, and `describe_voices` lists no Tamil voice. The app detects that, plays Hindi instead and says so on screen.
+- **Blocked on this account**: CloudFront refuses new distributions until the account is verified ("Your account must be verified before you can add new CloudFront resources"), so the screens are served from the S3 website endpoint; the deploy script tries CloudFront first and falls back. Bedrock is gated the same way, see above.
 - **Not built**: no SMS, no push, no accounts, no multi-tenant auth. One press per parent per day, keyed by date.
 
 ## Layout
