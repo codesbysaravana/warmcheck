@@ -68,6 +68,7 @@
     <p class="who" id="who"></p>
     <p class="sentence" id="sentence">Loading tonight's sentence…</p>
     <div class="estimate" id="estimate"></div>
+    <p class="built" id="lookahead"></p>
     <p class="built" id="built"></p>
   </main>
 
@@ -82,7 +83,7 @@
       <div>
         <h4>Thresholds</h4>
         <ul>
-          <li>18 °C bedroom minimum in cold weather for COPD — GOLD 2026 report, p.56</li>
+          <li>18 °C bedroom minimum in cold weather for COPD — GOLD 2026 report, p.57</li>
           <li>18 °C minimum, higher for older people and cardiorespiratory disease — WHO housing and health guidelines</li>
           <li>≥18.2 °C and relative humidity under 70 % — Mu et al 2017, 106 COPD patients</li>
           <li>≥21 °C for at least 9 h a day, better health status — Osman et al 2008</li>
@@ -145,6 +146,23 @@ function render(s){
     '<span class="chip">Estimated, not measured</span>';
 
   const house = s.house || {};
+  const look = document.getElementById("lookahead");
+  const o = s.outlook || {};
+  const tgt = o.target, ton = o.tonight;
+  if (o.nights && o.nights.length && tgt) {
+    const n = o.horizon || o.nights.length;
+    if (!o.target_is_tonight && ton) {
+      look.innerHTML = "Tonight is only estimated at <b>" + ton.room_low_c.toFixed(1) + " °C</b>. " +
+        tgt.label.charAt(0).toUpperCase() + tgt.label.slice(1) + " is the cold one: <b>" + tgt.room_low_c.toFixed(1) +
+        " °C</b>, the lowest of the next " + n + " nights.";
+    } else if (o.bad_nights) {
+      look.innerHTML = "Tonight is the coldest of the next " + n + " nights: <b>" + tgt.room_low_c.toFixed(1) + " °C</b> estimated.";
+    } else {
+      look.innerHTML = "Nothing below the watch band in the next " + n + " nights; tonight is estimated at <b>" +
+        tgt.room_low_c.toFixed(1) + " °C</b>.";
+    }
+  } else { look.innerHTML = ""; }
+
   const parts = [];
   if (e.outdoor_min_c != null) parts.push("<b>" + e.outdoor_min_c.toFixed(1) + " °C</b> forecast low in " + s.parent.city);
   if (e.humidity_pct != null) parts.push(e.humidity_pct + " % humidity");
@@ -160,8 +178,11 @@ function render(s){
     (s.escalated.sentence || "") + '</p></div>' : "";
 
   const run = s.sentence;
+  const provider = run.source === "bedrock" ? "Bedrock " + run.model
+                 : run.source === "gemini" ? "Gemini " + run.model
+                 : "deterministic fallback";
   document.getElementById("runline").textContent = run.generated_at ?
-    "written " + fmtTime(run.generated_at) + " · " + (run.source === "bedrock" ? "Bedrock " + run.model : "deterministic fallback") : "";
+    "written " + fmtTime(run.generated_at) + " · " + provider : "";
   const rd = document.getElementById("runDetail");
   rd.innerHTML = "";
   const rows = [
