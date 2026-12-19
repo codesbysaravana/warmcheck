@@ -31,10 +31,15 @@ def run_parent(profile, house):
     outlook = lookahead(forecast, air, house)
     yday = store.yesterday_day(pid)
     ctx = build_context(profile, house, stats, (yday or {}).get("pressed_at"), outlook)
-    text, meta = generate_sentence(ctx)
+    if ctx.get("quiet"):
+        # Nothing is wrong and nothing is coming: no sentence, no message, no model call.
+        text, meta = None, {"source": "quiet", "model": None, "region": None, "quiet": True}
+    else:
+        text, meta = generate_sentence(ctx)
     today = date_str()
     store.put_day(pid, today, sentence=text, sentence_meta=meta, context=ctx,
-                  generated_at=iso(now_ist()), forecast_stats=stats, outlook=outlook)
+                  generated_at=iso(now_ist()), forecast_stats=stats, outlook=outlook,
+                  quiet=bool(ctx.get("quiet")))
     return {
         "parent_id": pid, "date": today, "sentence": text, "source": meta["source"],
         "model": meta.get("model"), "error": meta.get("error"), "latency_ms": meta.get("latency_ms"),
