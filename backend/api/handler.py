@@ -141,8 +141,21 @@ def _norm(t):
     return " ".join((t or "").lower().split())
 
 
+# "I am not warm" contains the word for warm. A negation in the same breath means
+# no press: the button is the safe default, never a wrong one.
+NEGATIONS = {
+    "hi": ["नहीं", "nahi"], "mr": ["नाही", "nahi"], "bn": ["না", "na "],
+    "ta": ["இல்ல", "illai"], "ml": ["ഇല്ല", "illa"], "kn": ["ಇಲ್ಲ", "illa"],
+    "te": ["లేదు", "ledu"], "gu": ["નથી", "nathi"], "pa": ["ਨਹੀਂ", "nahi"],
+    "en": ["not", "don't", "dont", "never"],
+}
+
+
 def _is_warm(transcript, lang):
     t = _norm(transcript)
+    for w in NEGATIONS.get(lang, []) + NEGATIONS["en"]:
+        if w and w.lower() in t:
+            return False, "negated: " + w
     words = list(WARM_WORDS.get(lang, [])) + WARM_WORDS["en"]
     for w in words:
         if w and w.lower() in t:
