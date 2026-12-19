@@ -27,6 +27,10 @@
   .voice .txt{font-size:20px;line-height:1.45;margin:10px 0 14px}
   button.play{font:inherit;font-size:17px;padding:14px 20px;border-radius:12px;border:1px solid var(--ink);
     background:var(--ink);color:var(--card);cursor:pointer;width:100%}
+  button.say{font:inherit;font-size:19px;padding:15px 22px;border-radius:16px;border:1px solid var(--line);
+    background:var(--card);color:var(--ink);cursor:pointer;width:100%;max-width:400px;margin:0 0 4px}
+  button.say.rec{border-color:var(--ember);color:var(--ember);background:#FBF1EC}
+  button.say[disabled]{opacity:.55;cursor:default}
   .foot{font-size:12px;color:var(--muted);margin-top:8px}
   a{color:var(--muted)}
 </style>
@@ -40,6 +44,7 @@
     <button class="warm" id="warmBtn">I'm warm</button>
   </div>
   <p class="hint" id="hint"></p>
+  <button class="say" id="sayBtn">Say it instead</button>
   <p class="note" id="note"></p>
   <p class="foot"><a id="childLink" href="/">Warmcheck</a></p>
 </div>
@@ -64,6 +69,8 @@ function render(s){
 
   const btn = document.getElementById("warmBtn");
   const note = document.getElementById("note");
+  const sayBtn = document.getElementById("sayBtn");
+  if (sayBtn) sayBtn.disabled = !!s.pressed.at;
   if (s.pressed.at){
     btn.classList.add("done"); btn.textContent = "✓";
     note.className = "note ok"; note.textContent = (labels && labels.saved ? labels.saved : "Saved") + " · " + fmtTime(s.pressed.at);
@@ -89,6 +96,76 @@ function playAudio(){
   if (a) a.play();
 }
 
+function setNote(t, ok){
+  const n = document.getElementById("note");
+  n.className = ok ? "note ok" : "note";
+  n.textContent = t || "";
+}
+
+function blobToB64(blob){
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(String(r.result).split(",")[1] || "");
+    r.onerror = rej;
+    r.readAsDataURL(blob);
+  });
+}
+
+let recorder = null, chunks = [], recording = false;
+
+async function sayIt(){
+  const say = document.getElementById("sayBtn");
+  if (recording) return;
+  if (state && state.pressed.at) return;
+  if (!navigator.mediaDevices || !window.MediaRecorder){
+    setNote((labels && labels.nope) ? labels.nope : "I did not catch that, tap the button.");
+    return;
+  }
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({audio:true}); }
+  catch(e){
+    setNote("No microphone on this device, tap the button.");
+    return;
+  }
+  chunks = [];
+  const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus" : "";
+  recorder = new MediaRecorder(stream, mime ? {mimeType:mime} : undefined);
+  recorder.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+  recorder.onstop = async () => {
+    stream.getTracks().forEach(t => t.stop());
+    recording = false;
+    say.classList.remove("rec");
+    say.textContent = (labels && labels.say) ? labels.say : "Say it instead";
+    const blob = new Blob(chunks, {type: (chunks[0] && chunks[0].type) || "audio/webm"});
+    if (blob.size < 900){ setNote((labels && labels.nope) ? labels.nope : "I did not catch that, tap the button."); return; }
+    setNote("…", false);
+    try {
+      const b64 = await blobToB64(blob);
+      const r = await fetch(API + "/api/voice?parent=" + encodeURIComponent(parentId), {
+        method:"POST", headers:{"content-type":"application/json"},
+        body: JSON.stringify({audio_b64:b64, format:"webm"})
+      });
+      const j = await r.json();
+      if (j.state) render(j.state);
+      if (j.transcript){
+        const heard = ((labels && labels.heard) ? labels.heard : "I heard") + ": " + j.transcript;
+        setNote(j.matched ? heard : ((labels && labels.nope) ? labels.nope : "I did not catch that, tap the button."), !!j.matched);
+      } else {
+        setNote((labels && labels.nope) ? labels.nope : "I did not catch that, tap the button.");
+      }
+    } catch(e){
+      setNote("Could not send the recording, tap the button.");
+    }
+  };
+  recording = true;
+  say.classList.add("rec");
+  say.textContent = (labels && labels.listening) ? labels.listening : "Listening";
+  recorder.start();
+  setTimeout(() => { if (recording) recorder.stop(); }, 4000);
+}
+
+document.getElementById("sayBtn").addEventListener("click", sayIt);
+
 async function press(){
   const r = await fetch(API + "/api/press?parent=" + encodeURIComponent(parentId), {method:"POST"});
   const j = await r.json();
@@ -109,6 +186,8 @@ async function loadLabels(){
     labels = j.labels || null;
     if (labels){
       document.getElementById("warmBtn").textContent = labels.press || "I'm warm";
+      const say = document.getElementById("sayBtn");
+      if (say && !recording) say.textContent = labels.say || "Say it instead";
       document.querySelector(".sub").textContent = labels.sub || "";
       document.getElementById("hint").textContent = labels.press || "";
     }
