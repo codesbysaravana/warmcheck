@@ -48,6 +48,12 @@ def handler(event, context):
         store.record_run("escalation", "skipped", result)
         return result
 
+    if (day.get("context") or {}).get("quiet") or day.get("quiet"):
+        result = {"escalated": False, "reason": "quiet night, nothing wrong and nothing coming",
+                  "parent_id": pid, "stage": stage}
+        store.record_run("escalation", "skipped", result)
+        return result
+
     ctx = day.get("context")
     if not ctx:
         forecast = fetch_forecast(profile["lat"], profile["lon"])
