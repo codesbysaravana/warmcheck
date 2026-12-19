@@ -135,7 +135,10 @@ function render(s){
   document.getElementById("parentLink").href = "/parent.html" + withParent(parentId);
 
   const sent = document.getElementById("sentence");
-  if (s.sentence.text){ sent.textContent = s.sentence.text; sent.classList.remove("pending"); }
+  if (s.quiet && s.quiet.is_quiet && !s.escalated.at){
+    sent.textContent = "Nothing to do tonight. Every night this week is estimated above the watch band, so no message went out.";
+    sent.classList.add("pending");
+  } else if (s.sentence.text){ sent.textContent = s.sentence.text; sent.classList.remove("pending"); }
   else { sent.textContent = "Tonight's sentence has not been written yet."; sent.classList.add("pending"); }
 
   const e = s.estimate;
@@ -181,11 +184,12 @@ function render(s){
     (e2.sentence || "") + '</p></div>' : "");
 
   const run = s.sentence;
-  const provider = run.source === "bedrock" ? "Bedrock " + run.model
+  const provider = run.source === "quiet" ? "nothing sent, quiet night"
+                 : run.source === "bedrock" ? "Bedrock " + run.model
                  : run.source === "gemini" ? "Gemini " + run.model
                  : "deterministic fallback";
   document.getElementById("runline").textContent = run.generated_at ?
-    "written " + fmtTime(run.generated_at) + " · " + provider : "";
+    (run.source === "quiet" ? "checked " : "written ") + fmtTime(run.generated_at) + " · " + provider : "";
   const rd = document.getElementById("runDetail");
   rd.innerHTML = "";
   const rows = [
