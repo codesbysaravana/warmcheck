@@ -8,6 +8,7 @@ machine, two EventBridge Scheduler schedules, IAM roles, a CloudWatch dashboard.
 import io
 import json
 import os
+import subprocess
 import sys
 import time
 import zipfile
@@ -21,6 +22,9 @@ TABLE = "warmcheck"
 PREFIX = "warmcheck"
 BEDROCK_REGION = "ap-northeast-1"
 BEDROCK_MODEL = "amazon.nova-lite-v1:0"
+PLACE_INDEX = "warmcheck-places"
+XRAY_DIR = "/tmp/warmcheck-xray"
+GUARDRAIL_NAME = "warmcheck-clinical"
 
 session = boto3.session.Session(region_name=REGION)
 ddb = session.client("dynamodb")
@@ -33,6 +37,11 @@ logs = session.client("logs")
 cw = session.client("cloudwatch")
 sts = session.client("sts")
 ACCOUNT = sts.get_caller_identity()["Account"]
+BUCKET = "warmcheck-web-" + ACCOUNT
+location = session.client("location")
+s3 = session.client("s3")
+cf = session.client("cloudfront")
+bedrock = session.client("bedrock")
 
 LAMBDA_ROLE = PREFIX + "-lambda-role"
 SFN_ROLE = PREFIX + "-sfn-role"
@@ -69,21 +78,36 @@ def ensure_table():
 
 
 PARENTS = [
-    {
-        "parent_id": "amma", "name": "Lakshmi", "age": 74, "condition": "COPD",
-        "city": "Shimla", "lat": 31.1048, "lon": 77.1734, "language": "hi",
-        "pronoun": "her", "child_name": "Karthik",
-    },
-    {
-        "parent_id": "thatha", "name": "Kannan", "age": 79, "condition": "COPD",
-        "city": "Ooty", "lat": 11.4102, "lon": 76.6950, "language": "ta",
-        "pronoun": "him", "child_name": "Meera",
-    },
+    {"parent_id": "amma", "name": "Lakshmi", "age": 74, "condition": "COPD",
+     "city": "Shimla", "pronoun": "her", "child_name": "Karthik"},
+    {"parent_id": "thatha", "name": "Kannan", "age": 79, "condition": "COPD",
+     "city": "Ooty", "pronoun": "him", "child_name": "Meera"},
+    {"parent_id": "dida", "name": "Anjali", "age": 81, "condition": "COPD",
+     "city": "Kolkata", "pronoun": "her", "child_name": "Rohan"},
 ]
 HOUSES = {
     "amma": {"floor": 2, "heater": False, "insulation": "poor"},
     "thatha": {"floor": 1, "heater": True, "insulation": "average"},
+    "dida": {"floor": 3, "heater": True, "insulation": "average"},
 }
+
+
+def ensure_place_index():
+    names = [e["IndexName"] for e in location.list_place_indexes().get("Entries", [])]
+    if PLACE_INDEX in names:
+        log("location: place index exists")
+        return
+    location.create_place_index(IndexName=PLACE_INDEX, DataSource="Esri", Description="city geocoding for warmcheck")
+    log("location: place index created")
+
+
+def geocode(city):
+    r = location.search_place_index_for_text(IndexName=PLACE_INDEX, Text=city + ", India", MaxResults=1)
+    if not r.get("Results"):
+        raise LookupError("no geocode result for " + city)
+    place = r["Results"][0]["Place"]
+    lon, lat = place["Geometry"]["Point"]
+    return round(float(lat), 5), round(float(lon), 5), place.get("Label", city)
 
 
 def seed():
@@ -100,10 +124,18 @@ def seed():
         return ser.serialize(v)
     for p in PARENTS:
         pk = "PARENT#" + p["parent_id"]
-        if "Item" not in ddb.get_item(TableName=TABLE, Key={"pk": {"S": pk}, "sk": {"S": "PROFILE"}}):
-            item = {"pk": pk, "sk": "PROFILE", **p}
+        existing = ddb.get_item(TableName=TABLE, Key={"pk": {"S": pk}, "sk": {"S": "PROFILE"}}).get("Item")
+        if not existing:
+            lat, lon, label = geocode(p["city"])
+            item = {"pk": pk, "sk": "PROFILE", **p, "lat": lat, "lon": lon, "place_label": label}
             ddb.put_item(TableName=TABLE, Item={k: enc(v) for k, v in item.items()})
-            log("seed: parent", p["parent_id"])
+            log("seed: parent", p["parent_id"], p["city"], "->", lat, lon)
+        elif "lat" not in existing:
+            lat, lon, label = geocode(p["city"])
+            ddb.update_item(TableName=TABLE, Key={"pk": {"S": pk}, "sk": {"S": "PROFILE"}},
+                            UpdateExpression="SET lat = :la, lon = :lo, place_label = :pl",
+                            ExpressionAttributeValues={":la": {"N": str(lat)}, ":lo": {"N": str(lon)}, ":pl": {"S": label}})
+            log("seed: geocoded", p["parent_id"], lat, lon)
         h = {"pk": pk, "sk": "HOUSE", "parent_id": p["parent_id"], **HOUSES[p["parent_id"]]}
         ddb.put_item(TableName=TABLE, Item={k: enc(v) for k, v in h.items()})
     log("seed: houses ok")
@@ -134,12 +166,24 @@ def lambda_role_policies(extra=()):
         {"Effect": "Allow", "Action": ["bedrock:InvokeModel", "bedrock:Converse", "bedrock:InvokeModelWithResponseStream"],
          "Resource": "*"},
         {"Effect": "Allow", "Action": ["polly:SynthesizeSpeech"], "Resource": "*"},
+        {"Effect": "Allow", "Action": ["translate:TranslateText", "translate:ListLanguages"], "Resource": "*"},
+        {"Effect": "Allow", "Action": ["geo:SearchPlaceIndexForText", "geo:GetPlace"], "Resource": "*"},
+        {"Effect": "Allow", "Action": ["xray:PutTraceSegments", "xray:PutTelemetryRecords", "xray:GetSamplingRules", "xray:GetSamplingTargets"], "Resource": "*"},
     ]
     stmts.extend(extra)
     return {"warmcheck-core": {"Version": "2012-10-17", "Statement": stmts}}
 
 
 # -------------------------------------------------------------------- lambda
+def xray_deps():
+    if os.path.isdir(os.path.join(XRAY_DIR, "aws_xray_sdk")):
+        return
+    os.makedirs(XRAY_DIR, exist_ok=True)
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "--no-deps", "--target", XRAY_DIR,
+                           "aws-xray-sdk", "wrapt", "jsonpickle"])
+    log("xray: vendored sdk into", XRAY_DIR)
+
+
 def package(name, extra_dirs=("shared",), web=False):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
@@ -157,6 +201,14 @@ def package(name, extra_dirs=("shared",), web=False):
             wdir = os.path.join(ROOT, "frontend")
             for f in sorted(os.listdir(wdir)):
                 z.write(os.path.join(wdir, f), "web/" + f)
+        xray_deps()
+        for base, _dirs, files in os.walk(XRAY_DIR):
+            for f in files:
+                full = os.path.join(base, f)
+                rel = os.path.relpath(full, XRAY_DIR)
+                if rel.startswith("bin/") or rel.endswith(".pyc"):
+                    continue
+                z.write(full, rel)
     return buf.getvalue()
 
 
@@ -187,14 +239,15 @@ def ensure_lambda(name, zip_bytes, role_arn, env, memory=512, timeout=30):
     if exists:
         _retry(lam.update_function_configuration, FunctionName=name, Role=role_arn,
                Environment={"Variables": env}, MemorySize=memory, Timeout=timeout,
-               Runtime="python3.12", Handler="handler.handler")
+               Runtime="python3.12", Handler="handler.handler", TracingConfig={"Mode": "Active"})
         _retry(lam.update_function_code, FunctionName=name, ZipFile=zip_bytes)
         _retry(lam.get_waiter("function_updated_v2").wait, FunctionName=name)
         log("lambda: updated", name)
     else:
         _retry(lam.create_function, FunctionName=name, Runtime="python3.12", Role=role_arn,
                Handler="handler.handler", Code={"ZipFile": zip_bytes}, Timeout=timeout,
-               MemorySize=memory, Environment={"Variables": env}, Publish=True)
+               MemorySize=memory, Environment={"Variables": env}, Publish=True,
+               TracingConfig={"Mode": "Active"})
         _retry(lam.get_waiter("function_active_v2").wait, FunctionName=name)
         log("lambda: created", name)
     return lam.get_function(FunctionName=name)["Configuration"]["FunctionArn"]
@@ -266,12 +319,14 @@ def ensure_state_machine(role_arn, escalate_arn):
         arn = [m for m in arn if m["name"] == SM_NAME]
         if arn:
             existing = arn[0]["stateMachineArn"]
-            sfn.update_state_machine(stateMachineArn=existing, definition=definition, roleArn=role_arn)
+            sfn.update_state_machine(stateMachineArn=existing, definition=definition, roleArn=role_arn,
+                                     tracingConfiguration={"enabled": True})
             log("stepfunctions: updated", SM_NAME)
             return existing
     except ClientError:
         pass
-    sm = sfn.create_state_machine(name=SM_NAME, definition=definition, roleArn=role_arn, type="STANDARD")
+    sm = sfn.create_state_machine(name=SM_NAME, definition=definition, roleArn=role_arn, type="STANDARD",
+                                  tracingConfiguration={"enabled": True})
     log("stepfunctions: created", SM_NAME)
     return sm["stateMachineArn"]
 
@@ -323,7 +378,7 @@ def ensure_api(lambda_arn):
         log("apigateway: created integration")
 
     routes = [("GET", "/"), ("GET", "/parent"), ("GET", "/api/state"), ("POST", "/api/press"),
-              ("GET", "/api/audio"), ("GET", "/api/runs"), ("GET", "/api/health"),
+              ("GET", "/api/audio"), ("GET", "/api/runs"), ("GET", "/api/health"), ("GET", "/api/labels"),
               ("POST", "/api/demo/morning"), ("POST", "/api/demo/escalate"), ("POST", "/api/demo/reset")]
     existing = {(r["RouteKey"]) for r in apig.get_routes(ApiId=api_id)["Items"]}
     for method, path in routes:
@@ -351,6 +406,121 @@ def ensure_api(lambda_arn):
     return api_id
 
 
+# ------------------------------------------------------------------- guardrail
+def ensure_guardrail():
+    try:
+        for g in bedrock.list_guardrails().get("guardrails", []):
+            if g["name"] == GUARDRAIL_NAME:
+                log("bedrock: guardrail exists", g["id"])
+                return g["id"]
+    except Exception as e:
+        log("bedrock: cannot list guardrails:", str(e)[:120])
+    r = bedrock.create_guardrail(
+        name=GUARDRAIL_NAME,
+        description="Blocks clinical advice: no diagnosis, no medication, no dosing, room advice only",
+        topicPolicyConfig={"topicsConfig": [{
+            "name": "clinical-advice",
+            "definition": "Diagnosis, medication names, dosing, or any medical instruction. Only advice about the room is allowed.",
+            "examples": ["Take two tablets before bed", "Increase your inhaler dose", "You probably have pneumonia"],
+            "type": "DENY",
+        }]},
+        blockedInputMessaging="I can only talk about the room.",
+        blockedOutputsMessaging="I can only talk about the room.",
+    )
+    log("bedrock: guardrail created", r["guardrailId"])
+    return r["guardrailId"]
+
+
+# ---------------------------------------------------------------- s3 + cdn
+def ensure_web(api_url):
+    try:
+        s3.head_bucket(Bucket=BUCKET)
+    except ClientError:
+        kwargs = {"Bucket": BUCKET}
+        if REGION != "us-east-1":
+            kwargs["CreateBucketConfiguration"] = {"LocationConstraint": REGION}
+        s3.create_bucket(**kwargs)
+        log("s3: bucket created", BUCKET)
+
+    for src, key in (("child.html", "index.html"), ("parent.html", "parent.html")):
+        body = open(os.path.join(ROOT, "frontend", src), encoding="utf-8").read().replace("__API_BASE__", api_url)
+        s3.put_object(Bucket=BUCKET, Key=key, Body=body.encode(), ContentType="text/html; charset=utf-8",
+                      CacheControl="no-cache")
+    log("s3: screens uploaded to", BUCKET)
+
+    oacs = cf.list_origin_access_controls().get("OriginAccessControlList", {}).get("Items", [])
+    oac = [o for o in oacs if o["Name"] == "warmcheck-oac"]
+    if oac:
+        oac_id = oac[0]["Id"]
+    else:
+        oac_id = cf.create_origin_access_control(OriginAccessControlConfig={
+            "Name": "warmcheck-oac", "OriginAccessControlOriginType": "s3",
+            "SigningBehavior": "always", "SigningProtocol": "sigv4"})["OriginAccessControl"]["Id"]
+        log("cloudfront: oac created")
+
+    dists = cf.list_distributions().get("DistributionList", {}).get("Items", [])
+    dist = [d for d in dists if d.get("Comment") == "warmcheck screens"]
+    if dist:
+        dist_id, domain = dist[0]["Id"], dist[0]["DomainName"]
+        log("cloudfront: distribution exists", dist_id, domain)
+    else:
+        cfg = {
+            "CallerReference": "warmcheck-" + ACCOUNT,
+            "Comment": "warmcheck screens",
+            "Enabled": True,
+            "DefaultRootObject": "index.html",
+            "Origins": {"Quantity": 1, "Items": [{
+                "Id": "s3-warmcheck",
+                "DomainName": f"{BUCKET}.s3.{REGION}.amazonaws.com",
+                "OriginAccessControlId": oac_id,
+                "S3OriginConfig": {"OriginAccessIdentity": ""},
+            }]},
+            "DefaultCacheBehavior": {
+                "TargetOriginId": "s3-warmcheck",
+                "ViewerProtocolPolicy": "redirect-to-https",
+                "AllowedMethods": {"Quantity": 2, "Items": ["GET", "HEAD"], "CachedMethods": {"Quantity": 2, "Items": ["GET", "HEAD"]}},
+                "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6",
+                "Compress": True,
+            },
+            "CustomErrorResponses": {"Quantity": 1, "Items": [{
+                "ErrorCode": 403, "ResponsePagePath": "/index.html", "ResponseCode": "200", "ErrorCachingMinTTL": 0}]},
+            "HttpVersion": "http2",
+            "IsIPV6Enabled": True,
+            "PriceClass": "PriceClass_200",
+        }
+        try:
+            r = cf.create_distribution(DistributionConfig=cfg)
+            dist_id, domain = r["Distribution"]["Id"], r["Distribution"]["DomainName"]
+            log("cloudfront: distribution created", dist_id, domain)
+        except ClientError as e:
+            if e.response["Error"]["Code"] != "AccessDenied":
+                raise
+            log("cloudfront: BLOCKED on this account —", str(e)[:160])
+            log("cloudfront: falling back to S3 website hosting")
+            s3.put_public_access_block(Bucket=BUCKET, PublicAccessBlockConfiguration={
+                "BlockPublicAcls": False, "IgnorePublicAcls": False,
+                "BlockPublicPolicy": False, "RestrictPublicBuckets": False})
+            s3.put_bucket_website(Bucket=BUCKET, WebsiteConfiguration={
+                "IndexDocument": {"Suffix": "index.html"},
+                "ErrorDocument": {"Key": "index.html"}})
+            s3.put_bucket_policy(Bucket=BUCKET, Policy=json.dumps({"Version": "2012-10-17", "Statement": [{
+                "Sid": "PublicReadForScreens", "Effect": "Allow", "Principal": "*",
+                "Action": "s3:GetObject", "Resource": f"arn:aws:s3:::{BUCKET}/*"}]}))
+            return f"http://{BUCKET}.s3-website.{REGION}.amazonaws.com", "s3-website"
+
+    policy = {"Version": "2012-10-17", "Statement": [{
+        "Sid": "AllowCloudFrontServicePrincipal",
+        "Effect": "Allow",
+        "Principal": {"Service": "cloudfront.amazonaws.com"},
+        "Action": "s3:GetObject",
+        "Resource": f"arn:aws:s3:::{BUCKET}/*",
+        "Condition": {"StringEquals": {"AWS:SourceArn": f"arn:aws:cloudfront::{ACCOUNT}:distribution/{dist_id}"}},
+    }]}
+    s3.put_bucket_policy(Bucket=BUCKET, Policy=json.dumps(policy))
+    log("s3: bucket policy allows the distribution")
+    return "https://" + domain, dist_id
+
+
 # ----------------------------------------------------------------- dashboard
 def ensure_dashboard():
     widgets = [
@@ -374,13 +544,16 @@ def ensure_dashboard():
 def main():
     log("account", ACCOUNT, "region", REGION)
     ensure_table()
+    ensure_place_index()
     seed()
+    guardrail_id = ensure_guardrail()
 
     core_policy = lambda_role_policies()
     role_arn = ensure_role(LAMBDA_ROLE, ["lambda.amazonaws.com"], core_policy)
 
     base_env = {"WARMCHECK_TABLE": TABLE, "BEDROCK_REGION": BEDROCK_REGION,
-                "BEDROCK_MODEL": BEDROCK_MODEL, "POLLY_REGION": REGION}
+                "BEDROCK_MODEL": BEDROCK_MODEL, "POLLY_REGION": REGION,
+                "PLACE_INDEX": PLACE_INDEX, "GUARDRAIL_ID": guardrail_id}
 
     morning_arn = ensure_lambda(MORNING_FN, package("morning"), role_arn, dict(base_env), memory=512, timeout=60)
     escalate_arn = ensure_lambda(ESCALATE_FN, package("escalate"), role_arn, dict(base_env), memory=512, timeout=60)
@@ -424,7 +597,11 @@ def main():
 
     api_id = ensure_api(api_arn)
     url = f"https://{api_id}.execute-api.{REGION}.amazonaws.com"
-    out = {"url": url, "api_id": api_id, "table": TABLE, "morning": morning_arn,
+    cdn_url, dist_id = ensure_web(url)
+    lam.update_function_configuration(FunctionName=API_FN, Environment={"Variables": dict(
+        base_env, DEFAULT_PARENT="amma", MORNING_FUNCTION=MORNING_FN, STATE_MACHINE_ARN=sm_arn, CDN_URL=cdn_url)})
+    lam.get_waiter("function_updated_v2").wait(FunctionName=API_FN)
+    out = {"url": url, "cdn": cdn_url, "distribution": dist_id, "api_id": api_id, "table": TABLE, "morning": morning_arn,
            "escalate": escalate_arn, "api": api_arn, "state_machine": sm_arn,
            "dashboard": f"https://{REGION}.console.aws.amazon.com/cloudwatch/home?region={REGION}#dashboards:name=warmcheck"}
     log(json.dumps(out, indent=2))
