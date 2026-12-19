@@ -3,69 +3,96 @@
 What to film, in order, with what to say. Everything on screen is the live site:
 http://warmcheck-web-021461613547.s3-website.ap-south-1.amazonaws.com/
 
-## 0:00–0:20 — the problem
+Times below are what the real deployment took on 19 December, measured step by step, so the
+edit can be cut to them.
+
+## Before you hit record
+
+1. Reset all three parents: the **Reset today** button on the child screen, once per parent, or
+   `POST /api/demo/reset?parent=amma`, `thatha`, `dida`. Three resets took 3.5 s.
+2. On the child screen, press **Run the 6am job now** so the sentence is from today and the
+   provider line is real. That takes 12.2 s and the status line reports which provider answered.
+3. Look at the footer line before you roll: it reads `Gemini …`, `Bedrock …` or
+   `deterministic fallback`, and whatever it says is what the video will show. Do not shoot a
+   take that says one thing and narrate another.
+4. Decide the midnight shot, because there is no button for it yet. See Known waits.
+
+## 0:00 to 0:20, the problem
 
 Screen: the child screen, today's sentence, nothing else moving.
 
-Say: "My mother lives in Shimla. I live in Chennai. Every winter I ask her the same
-question — is your room warm tonight? — and every winter she says it's fine. Cold bedrooms
-are not fine for someone with COPD: the guidance is 18 °C, and she will never tell me."
+Say: "My mother lives in Shimla. I live in Chennai. Every winter I ask her the same question,
+is your room warm tonight, and every winter she says it's fine. Cold bedrooms are not fine for
+someone with COPD. The guidance is 18 °C, and she will never tell me."
 
-## 0:20–0:45 — what it is
+## 0:20 to 0:45, what it is
 
 Say: "Warmcheck sends one sentence a day, at 6am, to the child. No dashboard. The parent has
-one button on her phone. If she hasn't pressed it by 10pm, the sentence gets sharper and her
-phone starts talking."
+one button on her phone. If she has not pressed it by 10pm, the sentence gets sharper and her
+phone starts talking. If nothing is wrong that week, it sends nothing at all."
 
-## 0:45–1:20 — the child screen
+## 0:45 to 1:20, the child screen
 
-Point at the sentence, then the two chips, then the line under them.
+Point at the sentence, then the two chips, then the week line under them.
 
-Say: "Tonight it's 7.6 °C in her room, estimated from a 3.8 °C forecast low in Shimla, a
-second-floor room with no heater and poor insulation, against the 18 °C minimum for COPD.
-It says estimated because there is no sensor — the screen shows the arithmetic."
+Say: "Tonight the room is estimated at 1.6 °C on Wednesday, the coldest of the next seven
+nights, against the 18 °C minimum for COPD. It says estimated because there is no sensor, and
+the screen shows the arithmetic: outdoor minimum plus floor plus insulation plus heater. It
+picked Wednesday, not tonight, because Wednesday is the night that matters."
 
-## 1:20–1:50 — the 6am run, live
+## 1:20 to 1:50, the 6am run, live
 
-Open "How this sentence was made", press "Run the 6am job now".
+Open "How this sentence was made", press **Run the 6am job now**. It takes about 12 seconds
+and the status line says `Ran. Source: gemini · N ms`.
 
 Say: "This is the same Lambda EventBridge Scheduler calls at six. It pulls the Open-Meteo
-forecast, models the room, and asks Bedrock Nova for one sentence under 30 words. It records
-which path wrote it — Bedrock or the deterministic template — with the model, region and
-latency, so I can never mistake one for the other."
+forecast for the whole week, models the room for each night, and asks Bedrock for one sentence
+under thirty words. It records which path wrote it, with the model and the latency, so I can
+never mistake one for the other."
 
-## 1:50–2:20 — the parent's phone, in her language
+## 1:50 to 2:20, the parent's phone, in her language
 
-Switch to the parent screen. Press **I'm warm**. Show the timestamp.
+Switch to the parent screen for Lakshmi, then to Kannan at `/parent.html?parent=thatha`.
 
-Open the Tamil parent: `/parent.html?parent=thatha`.
+Press **I'm warm** and show the timestamp: 0.8 s.
 
-Say: "One button, in her language, because the language comes from her city — Tamil in Ooty,
-Bengali in Kolkata, Kannada in Bengaluru. The text is translated by Amazon Translate. The audio
-is Polly, and where Polly has no voice for that language the screen says so instead of pretending."
+Say: "One button, in her language, because the language comes from her city. Tamil in Ooty,
+Bengali in Kolkata, Kannada in Bengaluru. She can also press 'say it instead' and just speak,
+and Amazon Transcribe turns that into the same press. That takes about nine seconds, so cut
+it or narrate over it."
 
-Press the button. Show the timestamp in Tamil.
+## 2:20 to 2:50, the 10pm escalation, live
 
-## 2:20–2:50 — the 10pm escalation, live
-
-Back on the child screen: "Reset today", then "Run the 10pm escalation now". When it lands,
-show the urgent sentence. Then the parent screen with the voice card and press Play.
+Back on the child screen: **Reset today**, then **Run the 10pm escalation now**. It lands in
+about six seconds.
 
 Say: "No press by ten, so Step Functions checks DynamoDB, finds no press, and runs the
-escalation: a sharper sentence to me and a voice reminder in her language on her phone."
+escalation: a sharper sentence to me and a voice reminder in her language on her phone." Then
+show the parent screen and press Play.
 
-## 2:50–3:00 — the close
+If the midnight message is in the cut: `POST /api/demo/escalate?parent=amma&stage=second`
+takes another six seconds and puts a second, different card on both screens. Reset in between
+if you want the two shots to look like two different nights.
 
-Cut to the CloudWatch dashboard, then the X-Ray trace of the escalation, then back to the child
-screen.
+## 2:50 to 3:00, the close
 
-Say: "DynamoDB, three Lambdas, API Gateway, Bedrock with a guardrail, Step Functions, Polly,
-Translate, Location Service for the city, S3 for the screens, X-Ray and CloudWatch. One
-sentence a day, and I stop wondering."
+Cut to the CloudWatch dashboard, then the X-Ray trace of the escalation, then back to the
+child screen. End on Anjali's screen, the quiet one: `Nothing to do tonight`.
 
-## Before you record
+Say: "And when nothing is wrong, it says nothing. That is the part I care about most."
 
-- `POST /api/demo/reset` (or the Reset today button) so the day starts clean.
-- Check the run line reads what you want to show. If Bedrock is gated on the account, the
-  line says "deterministic fallback" and the honest thing is to leave it on screen and say so.
-- Film the parent screen on a phone-shaped window, not a wide desktop window.
+## Known waits, measured
+
+| Step | Time | Note |
+| --- | --- | --- |
+| reset three parents | 3.5 s | one POST each |
+| 6am job | 12.2 s | status line covers it |
+| child screen open | 1.9 s | S3 plus one API call |
+| parent screen open | 2.2 s | same |
+| tap press | 0.8 s | instant on screen |
+| voice reply | 9.2 s | 7.7 s of that is the Transcribe job |
+| 10pm nudge | 6.1 s | Step Functions, DynamoDB check, Translate, Polly |
+| midnight second check | 6.1 s | same path, different prompt |
+| add a parent | 1.1 s | Location Service geocode plus two writes |
+
+There is no demo button for the midnight check yet; the URL above is the way to trigger it.
