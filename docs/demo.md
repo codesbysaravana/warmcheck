@@ -70,9 +70,13 @@ Say: "No press by ten, so Step Functions checks DynamoDB, finds no press, and ru
 escalation: a sharper sentence to me and a voice reminder in her language on her phone." Then
 show the parent screen and press Play.
 
-If the midnight message is in the cut: `POST /api/demo/escalate?parent=amma&stage=second`
-takes another six seconds and puts a second, different card on both screens. Reset in between
-if you want the two shots to look like two different nights.
+If the midnight message is in the cut, press **Run the midnight check now** in the same panel.
+It takes about eight seconds and puts a second, different card on both screens. Reset in
+between if you want the two shots to look like two different nights.
+
+One thing to say out loud if both shots are in the cut: the midnight sentence quotes tonight's
+estimate (7.5 °C), while the 6am sentence is about Wednesday (1.6 °C). That is deliberate, the
+ladder is always about the night the parent is in, but on screen it looks like two numbers.
 
 ## 2:50 to 3:00, the close
 
@@ -92,7 +96,8 @@ Say: "And when nothing is wrong, it says nothing. That is the part I care about 
 | tap press | 0.8 s | instant on screen |
 | voice reply | 9.2 s | 7.7 s of that is the Transcribe job |
 | 10pm nudge | 6.1 s | Step Functions, DynamoDB check, Translate, Polly |
-| midnight second check | 6.1 s | same path, different prompt |
+| midnight second check | 6.1 s | same path, different prompt; 8.1 s when clicked in the UI |
 | add a parent | 1.1 s | Location Service geocode plus two writes |
 
-There is no demo button for the midnight check yet; the URL above is the way to trigger it.
+The midnight check has its own demo button now; it polls for about eight seconds before the
+second card appears.
