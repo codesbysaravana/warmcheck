@@ -133,6 +133,16 @@ def state(pid):
             "has_audio": bool(day.get("audio_b64")),
             "fallback_voice": (day.get("audio_meta") or {}).get("fallback"),
         },
+        "escalated_second": {
+            "at": day.get("escalation_second_at"),
+            "sentence": day.get("escalation_second_sentence"),
+            "source": (day.get("escalation_second_meta") or {}).get("source"),
+            "text_local": (day.get("audio_second_meta") or {}).get("text"),
+            "voice_label": (day.get("audio_second_meta") or {}).get("voice_label"),
+            "has_audio": bool(day.get("audio_second_b64")),
+            "fallback_voice": (day.get("audio_second_meta") or {}).get("fallback"),
+            "language_name": LANGUAGE_NAME.get(ctx.get("language") or "hi"),
+        },
         "runs": store.recent_runs(6),
     }
 
@@ -279,7 +289,8 @@ def handler(event, context):
 
     if path == "/api/audio":
         day = store.get_day(pid, date_str()) or {}
-        audio = day.get("audio_b64")
+        second = (qs.get("stage") or "") == "second"
+        audio = day.get("audio_second_b64") if second else day.get("audio_b64")
         if not audio:
             return response(404, {"error": "no voice reminder today"})
         return response(200, audio, "audio/mpeg", is_b64=True)
@@ -314,17 +325,21 @@ def handler(event, context):
 
     if path == "/api/demo/escalate" and method == "POST":
         sfn = boto3.client("stepfunctions")
+        stage = qs.get("stage") or "nudge"
         ex = sfn.start_execution(
             stateMachineArn=SFN_ARN,
             name="demo-%s-%d" % (date_str().replace("-", ""), int(now_ist().timestamp())),
-            input=json.dumps({"parentId": pid, "source": "demo"}),
+            input=json.dumps({"parentId": pid, "source": "demo", "stage": stage,
+                              "parentIds": [pid]}),
         )
         return response(200, {"started": True, "executionArn": ex["executionArn"], "startedAt": iso(now_ist())})
 
     if path == "/api/demo/reset" and method == "POST":
         today = date_str()
         day = store.get_day(pid, today) or {}
-        for k in ("pressed_at", "escalated_at", "escalation_sentence", "escalation_meta", "audio_b64", "audio_meta"):
+        for k in ("pressed_at", "pressed_by", "escalated_at", "escalation_sentence", "escalation_meta",
+                  "audio_b64", "audio_meta", "escalation_second_at", "escalation_second_sentence",
+                  "escalation_second_meta", "audio_second_b64", "audio_second_meta"):
             day.pop(k, None)
         day.update({"pk": "PARENT#" + pid, "sk": "DAY#" + today, "date": today})
         store.put(day)
