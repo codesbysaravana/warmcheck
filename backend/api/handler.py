@@ -119,6 +119,8 @@ def state(pid):
             "horizon": (day.get("outlook") or {}).get("horizon"),
             "nights": (day.get("outlook") or {}).get("nights") or [],
         },
+        "quiet": {"is_quiet": bool(day.get("quiet")), "reason": (day.get("context") or {}).get("quiet") and
+                  "every night in the forecast is estimated above the watch band"},
         "pressed": {"at": day.get("pressed_at")},
         "pressed_yesterday": {"at": yday.get("pressed_at")},
         "escalated": {
