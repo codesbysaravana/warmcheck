@@ -116,6 +116,7 @@
         <div class="demo">
           <button class="ghost" onclick="runMorning()">Run the 6am job now</button>
           <button class="ghost" onclick="runEscalation()">Run the 10pm escalation now</button>
+          <button class="ghost" onclick="runMidnight()">Run the midnight check now</button>
           <button class="ghost" onclick="resetDay()">Reset today</button>
         </div>
         <div class="status" id="demoStatus">These call the same Lambda and Step Functions the schedules call.</div>
@@ -252,6 +253,22 @@ async function runEscalation(){
     if (s.escalated && s.escalated.at){ render(s); status("Escalated at " + fmtTime(s.escalated.at) + ". The parent's phone has the voice reminder."); return; }
   }
   status("Escalation did not land within 30 s. Check the Step Functions execution.");
+}
+
+async function runMidnight(){
+  status("Starting the midnight second check now…");
+  await fetch(API + "/api/demo/escalate?parent=" + encodeURIComponent(parentId) + "&stage=second", {method:"POST"});
+  for (let i=0;i<20;i++){
+    await new Promise(r=>setTimeout(r,1500));
+    const r = await fetch(API + "/api/state?parent=" + encodeURIComponent(parentId));
+    const s = await r.json();
+    if (s.escalated_second && s.escalated_second.at){
+      render(s);
+      status("Second check at " + fmtTime(s.escalated_second.at) + ". The parent's phone has the second reminder.");
+      return;
+    }
+  }
+  status("The midnight check did not land within 30 s. If it was already sent today, reset first.");
 }
 
 async function resetDay(){
