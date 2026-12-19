@@ -310,6 +310,9 @@ def build_context(profile, house, stats, pressed_yesterday_at=None, outlook=None
             "nights": outlook.get("nights") or [],
             "bad_nights": outlook.get("bad_nights"),
             "horizon": outlook.get("horizon"),
+            # Quiet: no night in the week is below the watch band. Nothing is wrong and
+            # nothing is coming, so nothing is sent.
+            "quiet": (outlook.get("bad_nights") or 0) == 0,
         })
     return ctx
 
