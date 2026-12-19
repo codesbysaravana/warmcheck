@@ -43,7 +43,9 @@
   <p class="note" id="note"></p>
   <p class="foot"><a id="childLink" href="/">Warmcheck</a></p>
 </div>
+<script>window.WARMCHECK_API = "__API_BASE__";</script>
 <script>
+const API = (window.WARMCHECK_API && window.WARMCHECK_API.indexOf("__") === 0) ? "" : window.WARMCHECK_API;
 const qs = new URLSearchParams(location.search);
 const parentId = qs.get("parent") || "amma";
 const LANG_LINE = {hi:"मैं गर्म हूँ", ta:"நான் சூடாக இருக்கிறேன்", en:"I'm warm"};
@@ -57,27 +59,28 @@ function fmtTime(iso){
 function render(s){
   state = s;
   document.getElementById("name").textContent = s.parent.name;
-  document.getElementById("hint").textContent = LANG_LINE[s.parent.language] || LANG_LINE.en;
-  document.getElementById("childLink").href = "/" + (parentId === "amma" ? "" : "?parent=" + parentId);
+  document.getElementById("hint").textContent = (labels && labels.press) ? labels.press : (LANG_LINE[s.parent.language] || LANG_LINE.en);
+  document.getElementById("childLink").href = "/index.html" + (parentId === "amma" ? "" : "?parent=" + parentId);
 
   const btn = document.getElementById("warmBtn");
   const note = document.getElementById("note");
   if (s.pressed.at){
-    btn.classList.add("done"); btn.textContent = "Warm ✓";
-    note.className = "note ok"; note.textContent = "Saved at " + fmtTime(s.pressed.at) + ". Sleep well.";
+    btn.classList.add("done"); btn.textContent = "✓";
+    note.className = "note ok"; note.textContent = (labels && labels.saved ? labels.saved : "Saved") + " · " + fmtTime(s.pressed.at);
   } else {
-    btn.classList.remove("done"); btn.textContent = "I'm warm";
+    btn.classList.remove("done"); btn.textContent = (labels && labels.press) ? labels.press : "I'm warm";
     note.className = "note"; note.textContent = "";
   }
 
   const v = document.getElementById("voice");
-  if (s.escalated.at && s.escalated.has_audio){
-    const lang = s.escalated.audio_lang === "ta" ? "தமிழ்" : "हिंदी";
-    const fb = s.escalated.fallback_audio ? " (Tamil voice unavailable, playing Hindi)" : "";
-    v.innerHTML = '<div class="voice"><div class="tag">Voice reminder · ' + lang + fb + '</div>' +
-      '<div class="txt">' + (s.escalated.audio_text || "") + '</div>' +
-      '<button class="play" onclick="playAudio()">▶ Play reminder</button>' +
-      '<audio id="audio" src="/api/audio?parent=' + encodeURIComponent(parentId) + '&t=' + Date.now() + '" preload="auto"></audio></div>';
+  if (s.escalated.at){
+    const label = s.escalated.voice_label || "voice";
+    const fb = s.escalated.fallback_voice ? " · no " + (s.escalated.language_name || "") + " voice on this account, audio is " + label : "";
+    const txt = s.escalated.text_local || s.escalated.sentence || "";
+    v.innerHTML = '<div class="voice"><div class="tag">' + (s.escalated.language_name || "") + ' reminder' + fb + '</div>' +
+      '<div class="txt">' + txt + '</div>' +
+      (s.escalated.has_audio ? '<button class="play" onclick="playAudio()">▶ Play reminder · ' + label + '</button>' : '') +
+      '<audio id="audio" src="' + API + '/api/audio?parent=' + encodeURIComponent(parentId) + '&t=' + Date.now() + '" preload="auto"></audio></div>';
   } else { v.innerHTML = ""; }
 }
 
@@ -87,7 +90,7 @@ function playAudio(){
 }
 
 async function press(){
-  const r = await fetch("/api/press?parent=" + encodeURIComponent(parentId), {method:"POST"});
+  const r = await fetch(API + "/api/press?parent=" + encodeURIComponent(parentId), {method:"POST"});
   const j = await r.json();
   if (j.state) render(j.state);
   else if (j.at) document.getElementById("note").textContent = "Saved at " + fmtTime(j.at) + ".";
@@ -98,8 +101,22 @@ document.getElementById("warmBtn").addEventListener("click", () => {
   press();
 });
 
+let labels = null;
+async function loadLabels(){
+  try {
+    const r = await fetch(API + "/api/labels?parent=" + encodeURIComponent(parentId));
+    const j = await r.json();
+    labels = j.labels || null;
+    if (labels){
+      document.getElementById("warmBtn").textContent = labels.press || "I'm warm";
+      document.querySelector(".sub").textContent = labels.sub || "";
+      document.getElementById("hint").textContent = labels.press || "";
+    }
+  } catch(e) {}
+}
 async function load(){
-  const r = await fetch("/api/state?parent=" + encodeURIComponent(parentId));
+  loadLabels();
+  const r = await fetch(API + "/api/state?parent=" + encodeURIComponent(parentId));
   if (!r.ok){ document.getElementById("name").textContent = "…"; return; }
   render(await r.json());
 }
