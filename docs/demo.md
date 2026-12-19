@@ -1,7 +1,7 @@
 # The three-minute video
 
 What to film, in order, with what to say. Everything on screen is the live site:
-https://vz4qbnc1a0.execute-api.ap-south-1.amazonaws.com/
+http://warmcheck-web-021461613547.s3-website.ap-south-1.amazonaws.com/
 
 ## 0:00–0:20 — the problem
 
@@ -34,12 +34,17 @@ forecast, models the room, and asks Bedrock Nova for one sentence under 30 words
 which path wrote it — Bedrock or the deterministic template — with the model, region and
 latency, so I can never mistake one for the other."
 
-## 1:50–2:20 — the parent's phone
+## 1:50–2:20 — the parent's phone, in her language
 
 Switch to the parent screen. Press **I'm warm**. Show the timestamp.
 
-Say: "One button. She presses it when her room is warm. That's the only thing she ever has to
-do."
+Open the Tamil parent: `/parent.html?parent=thatha`.
+
+Say: "One button, in her language, because the language comes from her city — Tamil in Ooty,
+Bengali in Kolkata, Kannada in Bengaluru. The text is translated by Amazon Translate. The audio
+is Polly, and where Polly has no voice for that language the screen says so instead of pretending."
+
+Press the button. Show the timestamp in Tamil.
 
 ## 2:20–2:50 — the 10pm escalation, live
 
@@ -51,10 +56,12 @@ escalation: a sharper sentence to me and a voice reminder in her language on her
 
 ## 2:50–3:00 — the close
 
-Cut to the CloudWatch dashboard, then back to the child screen.
+Cut to the CloudWatch dashboard, then the X-Ray trace of the escalation, then back to the child
+screen.
 
-Say: "DynamoDB, three Lambdas, API Gateway, Bedrock, Step Functions, Polly, EventBridge
-Scheduler and CloudWatch. One sentence a day, and I stop wondering."
+Say: "DynamoDB, three Lambdas, API Gateway, Bedrock with a guardrail, Step Functions, Polly,
+Translate, Location Service for the city, S3 for the screens, X-Ray and CloudWatch. One
+sentence a day, and I stop wondering."
 
 ## Before you record
 
