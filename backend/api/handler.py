@@ -23,8 +23,8 @@ import time
 import boto3
 
 import store
-from warmcheck_core import (IST, LANGUAGE_NAME, THRESHOLDS, date_str, geocode_city, iso, language_for_city,
-                            now_ist, translate_text)
+from warmcheck_core import (IST, LANGUAGE_NAME, THRESHOLDS, build_week_context, date_str, geocode_city,
+                            generate_week_sentence, iso, language_for_city, now_ist, translate_text)
 
 MORNING_FN = os.environ.get("MORNING_FUNCTION", "")
 VOICE_BUCKET = os.environ.get("VOICE_BUCKET", "")
@@ -290,6 +290,23 @@ def handler(event, context):
         out["state"] = state(pid)
         return response(200, out)
 
+    if path == "/api/weekly":
+        profile = store.get_profile(pid)
+        if not profile:
+            return response(404, {"error": "unknown parent", "parent": pid})
+        days = store.recent_days(pid, 7)
+        w = build_week_context(profile, days)
+        text, meta = generate_week_sentence(w)
+        return response(200, {
+            "parent": {"id": pid, "name": profile["name"], "city": profile["city"],
+                       "language": language_for_city(profile["city"]),
+                       "language_name": LANGUAGE_NAME.get(language_for_city(profile["city"]), "Hindi")},
+            "sentence": {"text": text, "source": meta.get("source"), "model": meta.get("model"),
+                         "error": meta.get("error"), "generated_at": iso(now_ist())},
+            "week": w,
+            "nights": w["nights"],
+        })
+
     if path == "/api/parents" and method == "POST":
         try:
             body = json.loads(event.get("body") or "{}")
@@ -306,6 +323,13 @@ def handler(event, context):
             lat, lon, label = geocode_city(city)
         except Exception as e:
             return response(422, {"error": "could not find that city", "detail": str(e)[:160], "city": city})
+        # Location Service fuzzy-matches anything, so a nonsense city comes back as a real
+        # place in another country. Only accept a result that names the city that was typed.
+        typed = "".join(ch if ch.isalnum() or ch.isspace() else " " for ch in city.lower()).split()
+        found = "".join(ch if ch.isalnum() or ch.isspace() else " " for ch in (label or "").lower()).split()
+        if not typed or not (all(t in found for t in typed) or typed[0] in found):
+            return response(422, {"error": "could not find that city", "city": city, "place": label,
+                                  "detail": "the place index matched " + str(label) + ", which does not name " + city})
         try:
             floor = max(0, min(3, int(body.get("floor", 0))))
         except Exception:
