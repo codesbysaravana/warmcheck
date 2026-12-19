@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Warmcheck</title>
+<style>
+  :root{--paper:#F5F0E6;--card:#FFFCF6;--ink:#1B1714;--muted:#6E6459;--line:#E3D9C9;--ember:#B2452C;--ok:#3E6B4C}
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--paper);color:var(--ink)}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+       -webkit-font-smoothing:antialiased;min-height:100vh;display:flex;flex-direction:column;align-items:center}
+  .wrap{width:100%;max-width:520px;padding:34px 24px 28px;flex:1;display:flex;flex-direction:column;align-items:center;text-align:center}
+  .name{font-family:Georgia,"Iowan Old Style",serif;font-size:clamp(34px,9vw,46px);margin:6px 0 0;font-weight:400}
+  .sub{font-size:17px;color:var(--muted);margin:12px 0 0;line-height:1.45;max-width:26ch}
+  .press{flex:1;display:flex;align-items:center;justify-content:center;width:100%;padding:26px 0}
+  button.warm{width:100%;max-width:400px;min-height:260px;border-radius:34px;border:2px solid var(--ink);
+    background:var(--card);color:var(--ink);font-family:Georgia,serif;font-size:clamp(36px,10vw,52px);
+    cursor:pointer;transition:transform .08s ease,background .15s ease;box-shadow:0 1px 0 var(--line)}
+  button.warm:active{transform:scale(.985)}
+  button.warm.done{background:#EAF1EA;border-color:var(--ok);color:var(--ok);cursor:default}
+  .hint{font-size:20px;color:var(--muted);margin:12px 0 0}
+  .note{font-size:15px;color:var(--muted);margin:16px 0 0;min-height:20px}
+  .note.ok{color:var(--ok)}
+  .voice{width:100%;max-width:400px;margin:0 0 26px;padding:20px;border:1px solid var(--ember);background:#FBF1EC;border-radius:18px;text-align:left}
+  .voice .tag{font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--ember);font-weight:700}
+  .voice .txt{font-size:20px;line-height:1.45;margin:10px 0 14px}
+  button.play{font:inherit;font-size:17px;padding:14px 20px;border-radius:12px;border:1px solid var(--ink);
+    background:var(--ink);color:var(--card);cursor:pointer;width:100%}
+  .foot{font-size:12px;color:var(--muted);margin-top:8px}
+  a{color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="voice"></div>
+  <h1 class="name" id="name">…</h1>
+  <p class="sub">Tap once tonight, when your room is warm.</p>
+  <div class="press">
+    <button class="warm" id="warmBtn">I'm warm</button>
+  </div>
+  <p class="hint" id="hint"></p>
+  <p class="note" id="note"></p>
+  <p class="foot"><a id="childLink" href="/">Warmcheck</a></p>
+</div>
+<script>
+const qs = new URLSearchParams(location.search);
+const parentId = qs.get("parent") || "amma";
+const LANG_LINE = {hi:"मैं गर्म हूँ", ta:"நான் சூடாக இருக்கிறேன்", en:"I'm warm"};
+let state = null;
+
+function fmtTime(iso){
+  const d = new Date(iso);
+  return d.toLocaleTimeString("en-IN",{hour:"numeric",minute:"2-digit",hour12:true}).toLowerCase();
+}
+
+function render(s){
+  state = s;
+  document.getElementById("name").textContent = s.parent.name;
+  document.getElementById("hint").textContent = LANG_LINE[s.parent.language] || LANG_LINE.en;
+  document.getElementById("childLink").href = "/" + (parentId === "amma" ? "" : "?parent=" + parentId);
+
+  const btn = document.getElementById("warmBtn");
+  const note = document.getElementById("note");
+  if (s.pressed.at){
+    btn.classList.add("done"); btn.textContent = "Warm ✓";
+    note.className = "note ok"; note.textContent = "Saved at " + fmtTime(s.pressed.at) + ". Sleep well.";
+  } else {
+    btn.classList.remove("done"); btn.textContent = "I'm warm";
+    note.className = "note"; note.textContent = "";
+  }
+
+  const v = document.getElementById("voice");
+  if (s.escalated.at && s.escalated.has_audio){
+    const lang = s.escalated.audio_lang === "ta" ? "தமிழ்" : "हिंदी";
+    const fb = s.escalated.fallback_audio ? " (Tamil voice unavailable, playing Hindi)" : "";
+    v.innerHTML = '<div class="voice"><div class="tag">Voice reminder · ' + lang + fb + '</div>' +
+      '<div class="txt">' + (s.escalated.audio_text || "") + '</div>' +
+      '<button class="play" onclick="playAudio()">▶ Play reminder</button>' +
+      '<audio id="audio" src="/api/audio?parent=' + encodeURIComponent(parentId) + '&t=' + Date.now() + '" preload="auto"></audio></div>';
+  } else { v.innerHTML = ""; }
+}
+
+function playAudio(){
+  const a = document.getElementById("audio");
+  if (a) a.play();
+}
+
+async function press(){
+  const r = await fetch("/api/press?parent=" + encodeURIComponent(parentId), {method:"POST"});
+  const j = await r.json();
+  if (j.state) render(j.state);
+  else if (j.at) document.getElementById("note").textContent = "Saved at " + fmtTime(j.at) + ".";
+}
+
+document.getElementById("warmBtn").addEventListener("click", () => {
+  if (state && state.pressed.at) return;
+  press();
+});
+
+async function load(){
+  const r = await fetch("/api/state?parent=" + encodeURIComponent(parentId));
+  if (!r.ok){ document.getElementById("name").textContent = "…"; return; }
+  render(await r.json());
+}
+load();
+</script>
+</body>
+</html>

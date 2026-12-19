@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Warmcheck</title>
+<style>
+  :root{
+    --paper:#F5F0E6; --card:#FFFCF6; --ink:#1B1714; --muted:#6E6459;
+    --line:#E3D9C9; --ember:#B2452C; --ok:#3E6B4C; --amber:#9A6B1F;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--paper);color:var(--ink)}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+       -webkit-font-smoothing:antialiased;min-height:100vh;display:flex;flex-direction:column}
+  .wrap{width:100%;max-width:980px;margin:0 auto;padding:28px 28px 40px;flex:1;display:flex;flex-direction:column}
+  header{display:flex;align-items:baseline;justify-content:space-between;gap:16px}
+  .brand{font-size:15px;letter-spacing:.14em;text-transform:uppercase;font-weight:600}
+  .brand span{color:var(--ember)}
+  .date{font-size:14px;color:var(--muted);letter-spacing:.02em}
+  main{flex:1;display:flex;flex-direction:column;justify-content:center;padding:48px 0 28px}
+  .who{font-size:15px;color:var(--muted);margin:0 0 22px}
+  .sentence{font-family:Georgia,"Iowan Old Style","Times New Roman",serif;font-weight:400;
+            font-size:clamp(30px,4.6vw,56px);line-height:1.18;letter-spacing:-.01em;margin:0;max-width:22ch}
+  .sentence.pending{color:var(--muted);font-size:clamp(22px,3vw,32px)}
+  .estimate{display:flex;align-items:center;gap:14px;margin:34px 0 0;flex-wrap:wrap}
+  .chip{display:inline-flex;align-items:center;gap:8px;font-size:13px;letter-spacing:.02em;
+        border:1px solid var(--line);background:var(--card);border-radius:999px;padding:7px 13px;color:var(--muted)}
+  .chip b{color:var(--ink);font-weight:600}
+  .chip .dot{width:7px;height:7px;border-radius:50%;background:var(--ember)}
+  .chip.watch .dot{background:var(--amber)} .chip.ok .dot{background:var(--ok)}
+  .built{font-size:14px;line-height:1.6;color:var(--muted);margin:14px 0 0;max-width:70ch}
+  .built b{color:var(--ink);font-weight:600}
+  .escalation{margin:0 0 30px;padding:18px 20px;border:1px solid var(--ember);background:#FBF1EC;border-radius:14px}
+  .escalation .tag{font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--ember);font-weight:700}
+  .escalation p{margin:8px 0 0;font-family:Georgia,serif;font-size:20px;line-height:1.35}
+  footer{border-top:1px solid var(--line);padding-top:16px;display:flex;flex-wrap:wrap;gap:18px;
+         align-items:center;justify-content:space-between;font-size:13px;color:var(--muted)}
+  a{color:var(--ink);text-decoration:none;border-bottom:1px solid var(--line)}
+  a:hover{border-color:var(--ink)}
+  details{width:100%;margin-top:6px}
+  summary{cursor:pointer;list-style:none;color:var(--muted);font-size:13px}
+  summary::-webkit-details-marker{display:none}
+  summary:before{content:"+ ";color:var(--ember)}
+  details[open] summary:before{content:"– "}
+  .panel{margin-top:14px;display:grid;gap:18px;grid-template-columns:1fr 1fr;font-size:13px;line-height:1.65;color:var(--muted)}
+  .panel h4{margin:0 0 6px;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink)}
+  .panel ul{margin:0;padding-left:16px}
+  .panel li{margin:0 0 5px}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+  .demo{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+  button.ghost{font:inherit;font-size:12.5px;padding:7px 12px;border-radius:8px;border:1px solid var(--line);
+               background:var(--card);color:var(--ink);cursor:pointer}
+  button.ghost:hover{border-color:var(--ink)}
+  .status{font-size:12.5px;color:var(--muted);min-height:16px;margin-top:8px}
+  @media(max-width:640px){.panel{grid-template-columns:1fr}.wrap{padding:20px 20px 28px}main{padding:28px 0 20px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">Warm<span>check</span></div>
+    <div class="date" id="date"></div>
+  </header>
+
+  <main>
+    <div id="escalation"></div>
+    <p class="who" id="who"></p>
+    <p class="sentence" id="sentence">Loading tonight's sentence…</p>
+    <div class="estimate" id="estimate"></div>
+    <p class="built" id="built"></p>
+  </main>
+
+  <footer>
+    <div><a id="parentLink" href="/parent">Parent's phone →</a></div>
+    <div class="mono" id="runline"></div>
+  </footer>
+
+  <details>
+    <summary>How this sentence was made</summary>
+    <div class="panel">
+      <div>
+        <h4>Thresholds</h4>
+        <ul>
+          <li>18 °C bedroom minimum in cold weather for COPD — GOLD 2026 report, p.56</li>
+          <li>18 °C minimum, higher for older people and cardiorespiratory disease — WHO housing and health guidelines</li>
+          <li>≥18.2 °C and relative humidity under 70 % — Mu et al 2017, 106 COPD patients</li>
+          <li>≥21 °C for at least 9 h a day, better health status — Osman et al 2008</li>
+        </ul>
+      </div>
+      <div>
+        <h4>Today's run</h4>
+        <ul id="runDetail"></ul>
+      </div>
+      <div>
+        <h4>Room estimate</h4>
+        <div id="estimateMath"></div>
+      </div>
+      <div>
+        <h4>Demo controls</h4>
+        <div class="demo">
+          <button class="ghost" onclick="runMorning()">Run the 6am job now</button>
+          <button class="ghost" onclick="runEscalation()">Run the 10pm escalation now</button>
+          <button class="ghost" onclick="resetDay()">Reset today</button>
+        </div>
+        <div class="status" id="demoStatus">These call the same Lambda and Step Functions the schedules call.</div>
+      </div>
+    </div>
+  </details>
+</div>
+
+<script>
+const qs = new URLSearchParams(location.search);
+const parentId = qs.get("parent") || "amma";
+const withParent = p => p === "amma" ? "" : "?parent=" + encodeURIComponent(p);
+let state = null;
+
+function fmtTime(iso){
+  if(!iso) return "";
+  const d = new Date(iso);
+  return d.toLocaleTimeString("en-IN",{hour:"numeric",minute:"2-digit",hour12:true}).toLowerCase();
+}
+function fmtDate(iso){
+  const d = new Date(iso);
+  return d.toLocaleDateString("en-IN",{weekday:"short",day:"numeric",month:"short"});
+}
+
+function render(s){
+  state = s;
+  document.getElementById("date").textContent = fmtDate(s.now);
+  document.getElementById("who").textContent = s.parent.name + ", " + s.parent.city;
+  document.getElementById("parentLink").href = "/parent" + withParent(parentId);
+
+  const sent = document.getElementById("sentence");
+  if (s.sentence.text){ sent.textContent = s.sentence.text; sent.classList.remove("pending"); }
+  else { sent.textContent = "Tonight's sentence has not been written yet."; sent.classList.add("pending"); }
+
+  const e = s.estimate;
+  const chip = document.getElementById("estimate");
+  const band = e.band || "watch";
+  chip.innerHTML = e.room_low_c == null ? "" :
+    '<span class="chip ' + band + '"><span class="dot"></span>Room low <b>' + e.room_low_c.toFixed(1) + ' °C</b></span>' +
+    '<span class="chip">Estimated, not measured</span>';
+
+  const house = s.house || {};
+  const parts = [];
+  if (e.outdoor_min_c != null) parts.push("<b>" + e.outdoor_min_c.toFixed(1) + " °C</b> forecast low in " + s.parent.city);
+  if (e.humidity_pct != null) parts.push(e.humidity_pct + " % humidity");
+  if (e.pm25 != null) parts.push("pm2.5 " + e.pm25);
+  parts.push("floor " + house.floor + ", " + (house.heater ? "heater on" : "no heater") + ", " + house.insulation + " insulation");
+  parts.push("<b>" + s.parent.condition + "</b>, " + s.parent.age);
+  parts.push(s.pressed_yesterday.at ? "pressed yesterday " + fmtTime(s.pressed_yesterday.at) : "did not press yesterday");
+  document.getElementById("built").innerHTML = "Built from: " + parts.join(" · ");
+
+  const esc = document.getElementById("escalation");
+  esc.innerHTML = s.escalated.at ?
+    '<div class="escalation"><div class="tag">Escalated ' + fmtTime(s.escalated.at) + '</div><p>' +
+    (s.escalated.sentence || "") + '</p></div>' : "";
+
+  const run = s.sentence;
+  document.getElementById("runline").textContent = run.generated_at ?
+    "written " + fmtTime(run.generated_at) + " · " + (run.source === "bedrock" ? "Bedrock " + run.model : "deterministic fallback") : "";
+  const rd = document.getElementById("runDetail");
+  rd.innerHTML = "";
+  const rows = [
+    ["sentence source", run.source || "—"],
+    ["model", run.model ? run.model + " (" + run.region + ")" : "deterministic fallback"],
+    ["latency", run.latency_ms != null ? run.latency_ms + " ms" : "—"],
+    ["written at", run.generated_at ? fmtTime(run.generated_at) : "—"],
+    ["press today", s.pressed.at ? fmtTime(s.pressed.at) : "not yet"],
+  ];
+  if (run.error) rows.push(["bedrock error", run.error]);
+  if (s.escalated.audio_lang) rows.push(["voice reminder", s.escalated.audio_lang + (s.escalated.fallback_audio ? " (fallback)" : "")]);
+  rows.forEach(r => { const li = document.createElement("li"); li.innerHTML = r[0] + ": <span class='mono'>" + String(r[1]) + "</span>"; rd.appendChild(li); });
+
+  const b = e.breakdown;
+  document.getElementById("estimateMath").innerHTML = b ?
+    "<span class='mono'>" + b.outdoor_min_c + " outdoor + " + b.thermal_base_c + " thermal + " + b.floor_offset_c +
+    " floor + " + b.insulation_offset_c + " insulation + " + b.heater_offset_c + " heater = " + b.estimate_c + " °C</span>" +
+    "<br>No sensor is involved. The room is modelled from the forecast and the house profile." : "—";
+}
+
+async function load(){
+  const r = await fetch("/api/state?parent=" + encodeURIComponent(parentId));
+  if (!r.ok) { document.getElementById("sentence").textContent = "Could not load tonight's sentence."; return; }
+  render(await r.json());
+}
+
+function status(t){ document.getElementById("demoStatus").textContent = t; }
+
+async function runMorning(){
+  status("Running the 6am Lambda now…");
+  const r = await fetch("/api/demo/morning?parent=" + encodeURIComponent(parentId), {method:"POST"});
+  const j = await r.json();
+  if (j.state) render(j.state);
+  const res = j.ran && j.ran.results && j.ran.results[0];
+  status(res ? ("Ran. Source: " + res.source + (res.error ? " (" + res.error.slice(0,90) + ")" : "") + " · " + res.took_ms + " ms") : "Ran.");
+}
+
+async function runEscalation(){
+  status("Starting the Step Functions escalation now…");
+  await fetch("/api/demo/escalate?parent=" + encodeURIComponent(parentId), {method:"POST"});
+  for (let i=0;i<20;i++){
+    await new Promise(r=>setTimeout(r,1500));
+    const r = await fetch("/api/state?parent=" + encodeURIComponent(parentId));
+    const s = await r.json();
+    if (s.escalated && s.escalated.at){ render(s); status("Escalated at " + fmtTime(s.escalated.at) + ". The parent's phone has the voice reminder."); return; }
+  }
+  status("Escalation did not land within 30 s. Check the Step Functions execution.");
+}
+
+async function resetDay(){
+  const r = await fetch("/api/demo/reset?parent=" + encodeURIComponent(parentId), {method:"POST"});
+  const j = await r.json();
+  if (j.state) render(j.state);
+  status("Today's press and escalation cleared.");
+}
+
+load();
+</script>
+</body>
+</html>
