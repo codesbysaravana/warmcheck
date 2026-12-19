@@ -63,11 +63,13 @@ EventBridge Scheduler ──06:00 IST──▶ Lambda: warmcheck-morning
                                         └─▶ DynamoDB (single table)
 
 EventBridge Scheduler ──22:00 IST──▶ Step Functions: warmcheck-escalation
+                                        │  Map over every parent
                                         │  DynamoDB GetItem: did they press today?
                                         ├─ Choice: pressed → done
                                         └─ Lambda: warmcheck-escalate
                                               ├─▶ Bedrock → urgent sentence
-                                              ├─▶ Polly → Hindi / Tamil mp3
+                                              ├─▶ Translate → the parent's language
+                                              ├─▶ Polly → mp3
                                               └─▶ DynamoDB
 
 API Gateway HTTP API ──▶ Lambda: warmcheck-api ──▶ the two screens, /api/press, /api/audio
