@@ -173,9 +173,12 @@ function render(s){
   document.getElementById("built").innerHTML = "Built from: " + parts.join(" · ");
 
   const esc = document.getElementById("escalation");
-  esc.innerHTML = s.escalated.at ?
-    '<div class="escalation"><div class="tag">Escalated ' + fmtTime(s.escalated.at) + '</div><p>' +
-    (s.escalated.sentence || "") + '</p></div>' : "";
+  const e2 = s.escalated_second || {};
+  esc.innerHTML = (s.escalated.at ?
+    '<div class="escalation"><div class="tag">Nudge ' + fmtTime(s.escalated.at) + '</div><p>' +
+    (s.escalated.sentence || "") + '</p></div>' : "") +
+    (e2.at ? '<div class="escalation"><div class="tag">Second check ' + fmtTime(e2.at) + '</div><p>' +
+    (e2.sentence || "") + '</p></div>' : "");
 
   const run = s.sentence;
   const provider = run.source === "bedrock" ? "Bedrock " + run.model
