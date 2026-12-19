@@ -58,7 +58,6 @@
   <div class="press">
     <button class="warm" id="warmBtn">I'm warm</button>
   </div>
-  <p class="hint" id="hint"></p>
   <button class="say" id="sayBtn">Say it instead</button>
   <p class="note" id="note"></p>
   <p class="foot"><a id="childLink" href="/">Warmcheck</a></p>
@@ -79,7 +78,6 @@ function fmtTime(iso){
 function render(s){
   state = s;
   document.getElementById("name").textContent = s.parent.name;
-  document.getElementById("hint").textContent = (labels && labels.press) ? labels.press : (LANG_LINE[s.parent.language] || LANG_LINE.en);
   document.getElementById("childLink").href = "/index.html" + (parentId === "amma" ? "" : "?parent=" + parentId);
 
   const btn = document.getElementById("warmBtn");
@@ -219,7 +217,6 @@ async function loadLabels(){
       const say = document.getElementById("sayBtn");
       if (say && !recording) say.textContent = labels.say || "Say it instead";
       document.querySelector(".sub").textContent = labels.sub || "";
-      document.getElementById("hint").textContent = labels.press || "";
     }
   } catch(e) {}
 }
