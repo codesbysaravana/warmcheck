@@ -38,6 +38,32 @@ THRESHOLDS = {
     "osman_2008_copd": 21.0,     # Osman et al 2008: >=9h/day at >=21C -> better health status
 }
 
+# Language comes from the city the parent lives in, not from a setting.
+CITY_LANGUAGE = {
+    "ooty": "ta", "coimbatore": "ta", "chennai": "ta", "madurai": "ta", "tiruchirappalli": "ta",
+    "kolkata": "bn", "kochi": "ml", "thiruvananthapuram": "ml",
+    "bengaluru": "kn", "bangalore": "kn", "mysuru": "kn",
+    "hyderabad": "te", "pune": "mr", "mumbai": "mr",
+    "ahmedabad": "gu", "amritsar": "pa",
+    "delhi": "hi", "new delhi": "hi", "shimla": "hi", "lucknow": "hi", "jaipur": "hi",
+    "chandigarh": "hi", "noida": "hi", "gurugram": "hi", "varanasi": "hi", "dehradun": "hi",
+}
+LANGUAGE_NAME = {"hi": "Hindi", "ta": "Tamil", "bn": "Bengali", "ml": "Malayalam", "kn": "Kannada",
+                 "te": "Telugu", "mr": "Marathi", "gu": "Gujarati", "pa": "Punjabi"}
+
+# Polly on this account returns real audio only for these. Everything else comes
+# back as a fixed stub clip, so those parents get the translated text and the
+# Hindi voice, and the screen says which language is actually speaking.
+VOICES = {
+    "hi": {"voice_id": "Kajal", "language_code": "hi-IN", "engine": "neural", "label": "Hindi"},
+    "mr": {"voice_id": "Kajal", "language_code": "mr-IN", "engine": "neural", "label": "Marathi (read by the Hindi voice)"},
+}
+
+LOCATION_INDEX = os.environ.get("PLACE_INDEX", "warmcheck-places")
+TRANSLATE_REGION = os.environ.get("TRANSLATE_REGION", "ap-south-1")
+GUARDRAIL_ID = os.environ.get("GUARDRAIL_ID", "")
+GUARDRAIL_VERSION = os.environ.get("GUARDRAIL_VERSION", "DRAFT")
+
 FLOOR_OFFSET = {0: 1.0, 1: 0.4, 2: 0.0, 3: -0.4}
 INSULATION_OFFSET = {"good": 1.5, "average": 0.0, "poor": -1.2}
 HEATER_OFFSET = 5.0
@@ -55,6 +81,32 @@ def iso(dt):
 
 def date_str(dt=None):
     return (dt or now_ist()).astimezone(IST).strftime("%Y-%m-%d")
+
+
+def language_for_city(city):
+    return CITY_LANGUAGE.get(str(city or "").strip().lower().split(",")[0], "hi")
+
+
+def geocode_city(city):
+    """Amazon Location Service: city name -> (lat, lon, label)."""
+    import boto3
+    client = boto3.client("location", region_name=TRANSLATE_REGION)
+    r = client.search_place_index_for_text(IndexName=LOCATION_INDEX, Text=city + ", India", MaxResults=1)
+    if not r.get("Results"):
+        raise LookupError("no geocode result for " + city)
+    place = r["Results"][0]["Place"]
+    lon, lat = place["Geometry"]["Point"]
+    return round(float(lat), 5), round(float(lon), 5), place.get("Label", city)
+
+
+def translate_text(text, target_lang):
+    """Amazon Translate. English in, the parent's language out."""
+    if not target_lang or target_lang == "en":
+        return text
+    import boto3
+    client = boto3.client("translate", region_name=TRANSLATE_REGION)
+    r = client.translate_text(Text=text, SourceLanguageCode="en", TargetLanguageCode=target_lang)
+    return r["TranslatedText"]
 
 
 # --------------------------------------------------------------------- weather
@@ -160,7 +212,7 @@ def build_context(profile, house, stats, pressed_yesterday_at=None):
         "age": profile["age"],
         "condition": profile["condition"],
         "city": profile["city"],
-        "language": profile.get("language", "hi"),
+        "language": language_for_city(profile.get("city")),
         "pronoun": profile.get("pronoun", "her"),
         "outdoor_min_c": stats["outdoor_min_c"],
         "humidity_pct": stats["humidity_mean"],
@@ -202,7 +254,8 @@ def compose_prompt(ctx, urgent=False):
             f"Facts: {_facts_line(ctx)}\n"
             "Rules: exactly one sentence. Under 25 words. Plain English. No preamble, no quotes, no emoji, "
             "no exclamation mark. Say the room temperature is an estimate. Say the parent has not pressed tonight. "
-            "Name one concrete action for the child. Do not invent facts.\n"
+            "If the estimate is below 18 C name one action about the room; if it is at or above 18 C ask for a "
+            "check-in call instead of a heating action. Never give medical advice. Do not invent facts.\n"
             "Sentence:"
         )
     return (
@@ -220,10 +273,14 @@ def fallback_sentence(ctx, urgent=False):
     name = ctx["parent_name"]
     obj = "him" if ctx["pronoun"] == "him" else "her"
     if urgent:
-        return (
-            f"No press from {name} by 10pm and the room is estimated at {t}\u00b0C, "
-            f"{'below' if t < 18 else 'near'} the 18\u00b0C minimum for COPD, so call {obj} now."
-        )
+        if t < THRESHOLDS["gold_2026_copd"]:
+            return (f"No press from {name} by 10pm and the room is estimated at {t}\u00b0C, "
+                    f"below the 18\u00b0C minimum for COPD, so call {obj} now.")
+        if t < THRESHOLDS["osman_2008_copd"]:
+            return (f"No press from {name} by 10pm; the room is estimated at {t}\u00b0C, just above the "
+                    f"18\u00b0C minimum, so call {obj} to check the heater is on.")
+        return (f"No press from {name} by 10pm; the room is estimated at {t}\u00b0C, above the 18\u00b0C "
+                f"minimum, so a quick call to check {obj} is alright.")
     if ctx["band"] == "cold":
         action = "keep the heater on all night" if ctx["heater"] else "switch the heater on before bed"
         return f"{name}'s room is estimated at {t}\u00b0C tonight, below the 18\u00b0C minimum for COPD, so ask {obj} to {action}."
@@ -271,6 +328,8 @@ def generate_sentence(ctx, urgent=False):
                 modelId=model,
                 messages=[{"role": "user", "content": [{"text": prompt}]}],
                 inferenceConfig={"maxTokens": 160, "temperature": 0.3, "topP": 0.9},
+                **({"guardrailConfig": {"guardrailIdentifier": GUARDRAIL_ID, "guardrailVersion": GUARDRAIL_VERSION}}
+                   if GUARDRAIL_ID else {}),
             )
             text = resp["output"]["message"]["content"][0]["text"].strip().strip('"').strip()
             ok, why = _valid_sentence(text, urgent)
@@ -297,42 +356,57 @@ def generate_sentence(ctx, urgent=False):
 
 
 # ---------------------------------------------------------------------- voice
-VOICE = {
-    "hi": {"voice_id": "Kajal", "language_code": "hi-IN", "engine": "neural", "label": "Hindi"},
-    "ta": {"voice_id": "Kajal", "language_code": "ta-IN", "engine": "neural", "label": "Tamil"},
-}
-
-REMINDER_TEXT = {
-    "hi": "{name}, आज रात आपका कमरा लगभग {t} डिग्री तक ठंडा हो सकता है। कृपया हीटर चालू करके कमरा गर्म रखें।",
-    "ta": "{name}, இன்று இரவு உங்கள் அறை சுமார் {t} டிகிரி வரை குளிராக இருக்கும். தயவுசெய்து ஹீட்டரை இயக்கி வைத்துக் கொள்ளுங்கள்.",
+REMINDER_TEXT_EN = {
+    "escalation": "{name}, your room is estimated at {t} degrees tonight. Please switch the heater on and keep the room warm.",
+    "morning": "{name}, your room is estimated at {t} degrees tonight.",
 }
 
 
-def reminder_text(ctx, lang):
-    return REMINDER_TEXT.get(lang, REMINDER_TEXT["hi"]).format(name=ctx["parent_name"], t=ctx["room_low_c"])
+def reminder_text_en(ctx, kind="escalation"):
+    return REMINDER_TEXT_EN[kind].format(name=ctx["parent_name"], t=ctx["room_low_c"])
 
 
 def synthesize_reminder(ctx, lang):
-    """Polly mp3 bytes. Tamil is attempted and falls back to Hindi when the voice returns no audio."""
+    """Polly mp3 for the parent's language, with the real language of the audio recorded.
+
+    Text on the parent's screen is always translated by Amazon Translate. Audio is
+    Polly, which on this account only has a real voice for Hindi and Marathi; other
+    languages get the Hindi voice and the screen says so.
+    """
     import boto3
+    english = reminder_text_en(ctx)
+    try:
+        text_local = translate_text(english, lang)
+    except Exception as e:
+        text_local = english
+        translate_error = f"{type(e).__name__}: {str(e)[:160]}"
+    else:
+        translate_error = None
+
+    spoken_lang = lang if lang in VOICES else "hi"
+    spoken_text = text_local if spoken_lang == lang else None
+    if spoken_text is None:
+        try:
+            spoken_text = translate_text(english, "hi")
+        except Exception:
+            spoken_text = english
+
     client = boto3.client("polly", region_name=POLLY_REGION)
     tried = []
-    order = [lang] + (["hi"] if lang != "hi" else [])
-    for code in order:
-        v = VOICE[code]
-        text = reminder_text(ctx, code)
+    for code in [spoken_lang]:
+        v = VOICES[code]
         try:
-            r = client.synthesize_speech(
-                Text=text, VoiceId=v["voice_id"], LanguageCode=v["language_code"],
-                OutputFormat="mp3", Engine=v["engine"],
-            )
+            r = client.synthesize_speech(Text=spoken_text, VoiceId=v["voice_id"], LanguageCode=v["language_code"],
+                                         OutputFormat="mp3", Engine=v["engine"])
             audio = r["AudioStream"].read()
-            tried.append({"lang": code, "bytes": len(audio), "bytes_per_char": round(len(audio) / max(1, len(text)), 1)})
-            # A real rendering of a sentence runs at roughly 300-450 bytes of mp3 per
-            # character. The Tamil voice on this account returns about 100, i.e. it
-            # clips the sentence, so it is treated as unusable and Hindi is used.
-            if len(audio) > 150 * len(text):
-                return audio, {"lang": code, "text": text, "bytes": len(audio), "voice": v, "tried": tried, "fallback": code != lang}
+            tried.append({"lang": code, "bytes": len(audio), "bytes_per_char": round(len(audio) / max(1, len(spoken_text)), 1)})
+            if len(audio) > 150 * len(spoken_text):
+                return audio, {
+                    "lang": lang, "voice_lang": code, "voice_label": v["label"],
+                    "text": text_local, "spoken_text": spoken_text, "bytes": len(audio),
+                    "fallback": code != lang, "tried": tried, "translate_error": translate_error,
+                }
         except Exception as e:
             tried.append({"lang": code, "error": f"{type(e).__name__}: {str(e)[:160]}"})
-    return None, {"lang": None, "tried": tried, "error": "no usable audio"}
+    return None, {"lang": lang, "voice_lang": None, "text": text_local, "spoken_text": spoken_text,
+                  "tried": tried, "error": "no usable audio", "translate_error": translate_error}
