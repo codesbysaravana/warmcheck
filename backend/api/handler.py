@@ -23,7 +23,8 @@ import time
 import boto3
 
 import store
-from warmcheck_core import IST, LANGUAGE_NAME, THRESHOLDS, date_str, iso, language_for_city, now_ist, translate_text
+from warmcheck_core import (IST, LANGUAGE_NAME, THRESHOLDS, date_str, geocode_city, iso, language_for_city,
+                            now_ist, translate_text)
 
 MORNING_FN = os.environ.get("MORNING_FUNCTION", "")
 VOICE_BUCKET = os.environ.get("VOICE_BUCKET", "")
@@ -286,6 +287,48 @@ def handler(event, context):
                 out.update({"pressed": True, "at": at})
         out["state"] = state(pid)
         return response(200, out)
+
+    if path == "/api/parents" and method == "POST":
+        try:
+            body = json.loads(event.get("body") or "{}")
+        except Exception as e:
+            return response(400, {"error": "bad json", "detail": str(e)[:120]})
+        name = " ".join(str(body.get("name") or "").split())
+        city = " ".join(str(body.get("city") or "").split())
+        if not name or not city:
+            return response(400, {"error": "name and city are required"})
+        slug = "".join(ch for ch in name.lower().replace(" ", "-") if ch.isalnum() or ch == "-")[:24]
+        if not slug:
+            return response(400, {"error": "name must contain letters"})
+        try:
+            lat, lon, label = geocode_city(city)
+        except Exception as e:
+            return response(422, {"error": "could not find that city", "detail": str(e)[:160], "city": city})
+        try:
+            floor = max(0, min(3, int(body.get("floor", 0))))
+        except Exception:
+            floor = 0
+        try:
+            age = max(50, min(110, int(body.get("age") or 75)))
+        except Exception:
+            age = 75
+        insulation = str(body.get("insulation") or "average").lower()
+        if insulation not in ("good", "average", "poor"):
+            insulation = "average"
+        profile = {
+            "pk": "PARENT#" + slug, "sk": "PROFILE", "parent_id": slug, "name": name, "age": age,
+            "condition": " ".join(str(body.get("condition") or "COPD").split())[:40] or "COPD",
+            "city": city, "pronoun": str(body.get("pronoun") or "her"),
+            "child_name": " ".join(str(body.get("child_name") or "").split())[:40],
+            "lat": lat, "lon": lon, "place_label": label, "created_at": iso(now_ist()),
+        }
+        house = {"pk": "PARENT#" + slug, "sk": "HOUSE", "parent_id": slug, "floor": floor,
+                 "heater": bool(body.get("heater")), "insulation": insulation}
+        store.put(profile)
+        store.put(house)
+        store.record_run("onboard", "ok", {"parent_id": slug, "city": city, "place": label})
+        return response(200, {"created": True, "parent_id": slug, "place": label,
+                              "language": language_for_city(city), "state": state(slug)})
 
     if path == "/api/audio":
         day = store.get_day(pid, date_str()) or {}
