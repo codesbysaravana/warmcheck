@@ -15,7 +15,10 @@ Routes (API Gateway HTTP API, payload v2):
 import base64
 import json
 import os
+import urllib.request
 from datetime import datetime, timedelta
+
+import time
 
 import boto3
 
@@ -23,6 +26,19 @@ import store
 from warmcheck_core import IST, LANGUAGE_NAME, THRESHOLDS, date_str, iso, language_for_city, now_ist, translate_text
 
 MORNING_FN = os.environ.get("MORNING_FUNCTION", "")
+VOICE_BUCKET = os.environ.get("VOICE_BUCKET", "")
+VOICE_PREFIX = "voice/"
+
+# Amazon Transcribe takes a language code per job. One code per parent language.
+TRANSCRIBE_LANG = {"hi": "hi-IN", "ta": "ta-IN", "bn": "bn-IN", "ml": "ml-IN", "kn": "kn-IN",
+                   "te": "te-IN", "gu": "gu-IN", "pa": "pa-IN", "mr": "mr-IN"}
+# The only thing the parent has to say. Matched in their own language and in English.
+WARM_WORDS = {
+    "hi": ["गरम", "गर्म", "garam"], "mr": ["गरम", "garam"], "bn": ["গরম", "gorom"],
+    "ta": ["சூட", "sudu", "soodu", "sūṭu"], "ml": ["ചൂട", "choodu"], "kn": ["ಬಿಸಿ", "bisi"],
+    "te": ["వేడి", "vedi"], "gu": ["ગરમ", "garam"], "pa": ["ਗਰਮ", "garam"],
+    "en": ["warm", "hot"],
+}
 CDN_URL = os.environ.get("CDN_URL", "")
 SFN_ARN = os.environ.get("STATE_MACHINE_ARN", "")
 DEFAULT_PARENT = os.environ.get("DEFAULT_PARENT", "amma")
@@ -121,6 +137,62 @@ def state(pid):
     }
 
 
+def _norm(t):
+    return " ".join((t or "").lower().split())
+
+
+def _is_warm(transcript, lang):
+    t = _norm(transcript)
+    words = list(WARM_WORDS.get(lang, [])) + WARM_WORDS["en"]
+    for w in words:
+        if w and w.lower() in t:
+            return True, w
+    return False, None
+
+
+def _transcribe(audio, media_format, lang_code, pid):
+    """One short clip through Amazon Transcribe. Returns (transcript, detail)."""
+    s3 = boto3.client("s3")
+    tr = boto3.client("transcribe")
+    stamp = int(time.time() * 1000)
+    key = "%s%s-%d.%s" % (VOICE_PREFIX, pid, stamp, media_format)
+    job = "warmcheck-%s-%d" % (pid, stamp)
+    s3.put_object(Bucket=VOICE_BUCKET, Key=key, Body=audio,
+                  ContentType="audio/webm" if media_format == "webm" else "audio/mpeg")
+    started = time.time()
+    tr.start_transcription_job(
+        TranscriptionJobName=job,
+        Media={"MediaFileUri": "s3://%s/%s" % (VOICE_BUCKET, key)},
+        MediaFormat=media_format,
+        LanguageCode=lang_code,
+    )
+    status = None
+    deadline = started + 16
+    while time.time() < deadline:
+        d = tr.get_transcription_job(TranscriptionJobName=job)["TranscriptionJob"]
+        status = d["TranscriptionJobStatus"]
+        if status in ("COMPLETED", "FAILED"):
+            break
+        time.sleep(1.2)
+    transcript, detail = "", {"job": job, "status": status, "language_code": lang_code}
+    if status == "COMPLETED":
+        # Transcribe writes the transcript to its own bucket and hands back a signed URL.
+        with urllib.request.urlopen(d["Transcript"]["TranscriptFileUri"], timeout=10) as tr_resp:
+            body = json.loads(tr_resp.read().decode())
+        transcript = (body["results"]["transcripts"] or [{}])[0].get("transcript", "")
+    elif status == "FAILED":
+        detail["failure"] = (d.get("FailureReason") or "")[:200]
+    detail["seconds"] = round(time.time() - started, 1)
+    # Leave nothing behind: the clip and the job both go.
+    for fn in (lambda: s3.delete_object(Bucket=VOICE_BUCKET, Key=key),
+               lambda: tr.delete_transcription_job(TranscriptionJobName=job)):
+        try:
+            fn()
+        except Exception:
+            pass
+    return transcript, detail
+
+
 def handler(event, context):
     http = (event.get("requestContext") or {}).get("http") or {}
     method = http.get("method", "GET")
@@ -155,6 +227,43 @@ def handler(event, context):
         store.record_run("press", "ok", {"parent_id": pid, "at": at})
         return response(200, {"pressed": True, "at": at, "state": state(pid)})
 
+    if path == "/api/voice" and method == "POST":
+        profile = store.get_profile(pid)
+        if not profile:
+            return response(404, {"error": "unknown parent"})
+        lang = language_for_city(profile["city"])
+        try:
+            body = json.loads(event.get("body") or "{}")
+            raw = body.get("audio_b64") or ""
+            if event.get("isBase64Encoded") and not raw:
+                raw = event["body"]
+            audio = base64.b64decode(raw)
+        except Exception as e:
+            return response(400, {"error": "bad audio payload", "detail": str(e)[:120]})
+        if len(audio) < 600:
+            return response(400, {"error": "clip too short", "bytes": len(audio)})
+        fmt = "webm" if str(body.get("format", "webm")).lower().startswith("webm") else "mp3"
+        try:
+            transcript, detail = _transcribe(audio, fmt, TRANSCRIBE_LANG.get(lang, "hi-IN"), pid)
+        except Exception as e:
+            return response(502, {"error": "transcribe failed", "detail": f"{type(e).__name__}: {str(e)[:200]}"})
+        matched, word = _is_warm(transcript, lang)
+        out = {"transcript": transcript, "matched": matched, "word": word,
+               "language": lang, "transcribe": detail, "bytes": len(audio)}
+        if matched:
+            today = date_str()
+            day = store.get_day(pid, today) or {}
+            if day.get("pressed_at"):
+                out.update({"pressed": True, "already": True, "at": day["pressed_at"]})
+            else:
+                at = iso(now_ist())
+                store.put_day(pid, today, pressed_at=at, pressed_by="voice")
+                store.record_run("press", "ok", {"parent_id": pid, "at": at, "by": "voice",
+                                                 "transcript": transcript[:120], "seconds": detail.get("seconds")})
+                out.update({"pressed": True, "at": at})
+        out["state"] = state(pid)
+        return response(200, out)
+
     if path == "/api/audio":
         day = store.get_day(pid, date_str()) or {}
         audio = day.get("audio_b64")
@@ -168,7 +277,10 @@ def handler(event, context):
             return response(404, {"error": "unknown parent"})
         lang = language_for_city(profile["city"])
         out = {}
-        for key, text in (("press", "I'm warm"), ("sub", "Tap once tonight, when your room is warm."), ("saved", "Saved")):
+        for key, text in (("press", "I'm warm"), ("sub", "Tap once tonight, when your room is warm."),
+                          ("saved", "Saved"), ("say", "Say it instead"),
+                          ("listening", "Listening"), ("heard", "I heard"),
+                          ("nope", "I did not catch that, tap the button")):
             try:
                 out[key] = translate_text(text, lang)
             except Exception:
