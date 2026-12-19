@@ -146,7 +146,8 @@ function fmtDate(iso){
 function render(s){
   state = s;
   document.getElementById("date").textContent = fmtDate(s.now);
-  document.getElementById("who").textContent = s.parent.name + ", " + s.parent.city;
+  document.getElementById("who").textContent = s.parent.name + ", " + s.parent.city +
+    (s.parent.language_name ? " · screen and voice in " + s.parent.language_name : "");
   document.getElementById("parentLink").href = "/parent.html" + withParent(parentId);
   const wl = document.getElementById("weekLink");
   if (wl) wl.href = "/week.html" + withParent(parentId);
@@ -186,7 +187,7 @@ function render(s){
   const parts = [];
   if (e.outdoor_min_c != null) parts.push("<b>" + e.outdoor_min_c.toFixed(1) + " °C</b> forecast low in " + s.parent.city);
   if (e.humidity_pct != null) parts.push(e.humidity_pct + " % humidity");
-  if (e.pm25 != null) parts.push("pm2.5 " + e.pm25);
+  if (e.pm25 != null) parts.push("pm2.5 <b>" + e.pm25 + " µg/m³</b>");
   parts.push("floor " + house.floor + ", " + (house.heater ? "heater on" : "no heater") + ", " + house.insulation + " insulation");
   parts.push("<b>" + s.parent.condition + "</b>, " + s.parent.age);
   parts.push(s.pressed_yesterday.at ? "pressed yesterday " + fmtTime(s.pressed_yesterday.at) : "did not press yesterday");
