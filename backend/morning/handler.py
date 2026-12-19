@@ -10,7 +10,7 @@ import time
 import store
 from warmcheck_core import (
     build_context, date_str, fetch_air, fetch_forecast, generate_sentence, iso,
-    now_ist, overnight_stats,
+    lookahead, now_ist, overnight_stats,
 )
 
 
@@ -27,16 +27,20 @@ def run_parent(profile, house):
     forecast = fetch_forecast(profile["lat"], profile["lon"])
     air = fetch_air(profile["lat"], profile["lon"])
     stats = overnight_stats(forecast, air)
+    # Every night in the week, not just tonight: the sentence is about the night that matters.
+    outlook = lookahead(forecast, air, house)
     yday = store.yesterday_day(pid)
-    ctx = build_context(profile, house, stats, (yday or {}).get("pressed_at"))
+    ctx = build_context(profile, house, stats, (yday or {}).get("pressed_at"), outlook)
     text, meta = generate_sentence(ctx)
     today = date_str()
     store.put_day(pid, today, sentence=text, sentence_meta=meta, context=ctx,
-                  generated_at=iso(now_ist()), forecast_stats=stats)
+                  generated_at=iso(now_ist()), forecast_stats=stats, outlook=outlook)
     return {
         "parent_id": pid, "date": today, "sentence": text, "source": meta["source"],
         "model": meta.get("model"), "error": meta.get("error"), "latency_ms": meta.get("latency_ms"),
         "room_low_c": ctx["room_low_c"], "outdoor_min_c": ctx["outdoor_min_c"], "band": ctx["band"],
+        "target_night": (outlook or {}).get("target"), "target_is_tonight": (outlook or {}).get("target_is_tonight"),
+        "nights": (outlook or {}).get("nights"),
         "took_ms": int((time.time() - started) * 1000),
     }
 
