@@ -551,6 +551,132 @@ def generate_sentence(ctx, urgent=False, stage="nudge"):
     }
 
 
+# ------------------------------------------------------------------ the week
+def build_week_context(profile, days):
+    """Seven stored nights in, one plain summary out. Nothing is recomputed from the forecast."""
+    nights = []
+    for d in days:
+        ctx = d.get("context") or {}
+        if not ctx and not d.get("quiet"):
+            continue
+        nights.append({
+            "date": d.get("date"),
+            "room_low_c": ctx.get("room_low_c"),
+            "band": ctx.get("band"),
+            "target_night": (ctx.get("target_night") or {}).get("label"),
+            "pressed": bool(d.get("pressed_at")),
+            "nudged": bool(d.get("escalated_at")),
+            "second": bool(d.get("escalation_second_at")),
+            "quiet": bool(d.get("quiet")),
+        })
+    known = [n for n in nights if n["room_low_c"] is not None]
+    coldest = min(known, key=lambda n: n["room_low_c"]) if known else None
+    return {
+        "parent_name": profile["name"],
+        "pronoun": profile.get("pronoun", "her"),
+        "nights": nights,
+        "nights_known": len(known),
+        "cold_nights": len([n for n in known if n["band"] == "cold"]),
+        "watch_nights": len([n for n in known if n["band"] == "watch"]),
+        "quiet_nights": len([n for n in nights if n["quiet"]]),
+        "presses": len([n for n in nights if n["pressed"]]),
+        "nudges": len([n for n in nights if n["nudged"]]),
+        "seconds": len([n for n in nights if n["second"]]),
+        "coldest_c": coldest["room_low_c"] if coldest else None,
+        "coldest_date": coldest["date"] if coldest else None,
+        "coldest_weekday": (datetime.strptime(coldest["date"], "%Y-%m-%d").strftime("%A") if coldest else None),
+        "threshold_c": THRESHOLDS["gold_2026_copd"],
+        "is_estimate": True,
+    }
+
+
+def week_facts(w):
+    coldest = (f"coldest night {w['coldest_weekday']} at {w['coldest_c']} \u00b0C estimated"
+               if w["coldest_c"] is not None else "no room estimate stored")
+    return (f"Parent {w['parent_name']}. Last {w['nights_known']} nights stored. "
+            f"{w['cold_nights']} below the 18 \u00b0C minimum, {w['watch_nights']} in the watch band. "
+            f"{coldest}. Pressed the button on {w['presses']} of them. "
+            f"Ladder fired {w['nudges']} times, second check {w['seconds']} times. "
+            f"{w['quiet_nights']} quiet nights with nothing sent.")
+
+
+def week_prompt(w):
+    return ("You write ONE sentence for an adult child summarising their elderly parent's last seven nights.\n"
+            f"Facts: {week_facts(w)}\n"
+            "Rules: exactly one sentence. Under 35 words. Plain English, no preamble, no quotes, no emoji. "
+            "Say the room temperature is an estimate. Name the coldest night and its number exactly as given, "
+            "with one decimal place. If the ladder fired, say so plainly. If nothing happened, say the week was quiet. "
+            "Never give medical advice. Do not invent facts.\n"
+            "Sentence:")
+
+
+def _times(n):
+    return {0: "never", 1: "once", 2: "twice"}.get(n, f"{n} times")
+
+
+def fallback_week(w):
+    """Plain, specific, and honest about how little is stored when the week is young."""
+    name = w["parent_name"]
+    n = w["nights_known"]
+    if n == 0:
+        return f"No nights stored for {name} yet, so there is nothing to summarise."
+    coldest = (f"the coldest was {w['coldest_weekday']} at an estimated {w['coldest_c']}\u00b0C"
+               if w["coldest_c"] is not None else "no estimate stored")
+    if n == 1:
+        press = "and she pressed" if w["presses"] else "with no press"
+        ladder = (f", and the ladder fired {_times(w['nudges'])}" if w["nudges"] else "")
+        return (f"One night stored so far: {w['coldest_weekday']}, an estimated {w['coldest_c']}\u00b0C, "
+                f"{press}{ladder}.")
+    cold = (f"{w['cold_nights']} of {n} nights below the 18\u00b0C minimum" if w["cold_nights"]
+            else (f"{w['watch_nights']} of {n} nights in the watch band, none below 18\u00b0C" if w["watch_nights"]
+                  else f"none of the {n} nights below the watch band"))
+    press = (f"{name} pressed on {w['presses']} of them" if w["presses"]
+             else f"{name} did not press on any of them")
+    ladder = ""
+    if w["nudges"] or w["seconds"]:
+        ladder = f", the ladder fired {_times(w['nudges'])}"
+        if w["seconds"]:
+            ladder += f" and the second check {_times(w['seconds'])}"
+    return f"This week: {cold}, {coldest}, {press}{ladder}."
+
+
+def generate_week_sentence(w):
+    """Same order as the daily sentence: Bedrock, then Gemini, then the template."""
+    prompt = week_prompt(w)
+    must = [str(w["coldest_c"])] if w["coldest_c"] is not None else None
+    errors = []
+    try:
+        import boto3
+    except Exception:
+        boto3 = None
+    if boto3:
+        for region in BEDROCK_REGIONS:
+            model = MODEL_BY_REGION.get(region, BEDROCK_MODEL)
+            try:
+                client = boto3.client("bedrock-runtime", region_name=region)
+                resp = client.converse(
+                    modelId=model,
+                    messages=[{"role": "user", "content": [{"text": prompt}]}],
+                    inferenceConfig={"maxTokens": 180, "temperature": 0.3, "topP": 0.9},
+                    **({"guardrailConfig": {"guardrailIdentifier": GUARDRAIL_ID, "guardrailVersion": GUARDRAIL_VERSION}}
+                       if GUARDRAIL_ID else {}),
+                )
+                text = resp["output"]["message"]["content"][0]["text"].strip().strip('"').strip()
+                ok, why = _valid_sentence(text, False, must)
+                if not ok:
+                    raise ValueError("invalid model output: " + why)
+                return text, {"source": "bedrock", "model": model, "region": region, "tried": errors}
+            except Exception as e:
+                errors.append(f"bedrock {region}: {type(e).__name__}: {str(e)[:120]}")
+    if GEMINI_API_KEY:
+        try:
+            text, model = _gemini_sentence(prompt, False, must)
+            return text, {"source": "gemini", "model": model, "region": "generativelanguage", "tried": errors}
+        except Exception as e:
+            errors.append("gemini: " + str(e)[:160])
+    return fallback_week(w), {"source": "fallback", "errors": errors, "error": errors[-1] if errors else "no provider"}
+
+
 # ---------------------------------------------------------------------- voice
 REMINDER_TEXT_EN = {
     "escalation": "{name}, your room is estimated at {t} degrees tonight. Please switch the heater on and keep the room warm.",
