@@ -20,13 +20,21 @@ from datetime import datetime, timedelta
 import boto3
 
 import store
-from warmcheck_core import IST, THRESHOLDS, date_str, iso, now_ist
+from warmcheck_core import IST, LANGUAGE_NAME, THRESHOLDS, date_str, iso, language_for_city, now_ist, translate_text
 
 MORNING_FN = os.environ.get("MORNING_FUNCTION", "")
+CDN_URL = os.environ.get("CDN_URL", "")
 SFN_ARN = os.environ.get("STATE_MACHINE_ARN", "")
 DEFAULT_PARENT = os.environ.get("DEFAULT_PARENT", "amma")
 WEB = os.path.join(os.path.dirname(__file__), "web")
 
+
+
+try:  # X-Ray: subsegments for DynamoDB, Polly, Translate, Location and Bedrock
+    from aws_xray_sdk.core import patch_all
+    patch_all()
+except Exception:
+    pass
 
 def response(code, body, ctype="application/json", is_b64=False):
     if not isinstance(body, str):
@@ -41,7 +49,7 @@ def response(code, body, ctype="application/json", is_b64=False):
 
 def page(name):
     with open(os.path.join(WEB, name), "r", encoding="utf-8") as f:
-        return f.read()
+        return f.read().replace("__API_BASE__", "")
 
 
 def state(pid):
@@ -59,7 +67,8 @@ def state(pid):
         "parent": {
             "id": pid, "name": profile["name"], "age": profile["age"],
             "condition": profile["condition"], "city": profile["city"],
-            "language": profile.get("language", "hi"),
+            "language": language_for_city(profile["city"]),
+            "language_name": LANGUAGE_NAME.get(language_for_city(profile["city"]), "Hindi"),
         },
         "house": house,
         "sentence": {
@@ -89,10 +98,14 @@ def state(pid):
             "at": day.get("escalated_at"),
             "sentence": day.get("escalation_sentence"),
             "source": (day.get("escalation_meta") or {}).get("source"),
-            "audio_lang": (day.get("audio_meta") or {}).get("lang"),
-            "audio_text": (day.get("audio_meta") or {}).get("text"),
+            "text_local": (day.get("audio_meta") or {}).get("text"),
+            "voice_lang": (day.get("audio_meta") or {}).get("voice_lang"),
+            "voice_label": (day.get("audio_meta") or {}).get("voice_label"),
+            "spoken_text": (day.get("audio_meta") or {}).get("spoken_text"),
+            "language": ctx.get("language"),
+            "language_name": LANGUAGE_NAME.get(ctx.get("language") or "hi"),
             "has_audio": bool(day.get("audio_b64")),
-            "fallback_audio": (day.get("audio_meta") or {}).get("fallback"),
+            "fallback_voice": (day.get("audio_meta") or {}).get("fallback"),
         },
         "runs": store.recent_runs(6),
     }
@@ -106,8 +119,12 @@ def handler(event, context):
     pid = qs.get("parent") or DEFAULT_PARENT
 
     if path in ("/", "/child", "/index.html"):
+        if CDN_URL:
+            return {"statusCode": 302, "headers": {"location": CDN_URL.rstrip("/") + "/index.html", "cache-control": "no-store"}, "body": ""}
         return response(200, page("child.html"), "text/html; charset=utf-8")
     if path in ("/parent", "/parent.html"):
+        if CDN_URL:
+            return {"statusCode": 302, "headers": {"location": CDN_URL.rstrip("/") + "/parent.html", "cache-control": "no-store"}, "body": ""}
         return response(200, page("parent.html"), "text/html; charset=utf-8")
     if path == "/api/health":
         return response(200, {"ok": True, "at": iso(now_ist())})
@@ -134,6 +151,19 @@ def handler(event, context):
         if not audio:
             return response(404, {"error": "no voice reminder today"})
         return response(200, audio, "audio/mpeg", is_b64=True)
+
+    if path == "/api/labels":
+        profile = store.get_profile(pid)
+        if not profile:
+            return response(404, {"error": "unknown parent"})
+        lang = language_for_city(profile["city"])
+        out = {}
+        for key, text in (("press", "I'm warm"), ("sub", "Tap once tonight, when your room is warm."), ("saved", "Saved")):
+            try:
+                out[key] = translate_text(text, lang)
+            except Exception:
+                out[key] = text
+        return response(200, {"language": lang, "language_name": LANGUAGE_NAME.get(lang, "Hindi"), "labels": out})
 
     if path == "/api/runs":
         return response(200, {"runs": store.recent_runs(12)})
