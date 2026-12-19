@@ -168,6 +168,12 @@ def lambda_role_policies(extra=()):
         {"Effect": "Allow", "Action": ["polly:SynthesizeSpeech"], "Resource": "*"},
         {"Effect": "Allow", "Action": ["translate:TranslateText", "translate:ListLanguages"], "Resource": "*"},
         {"Effect": "Allow", "Action": ["geo:SearchPlaceIndexForText", "geo:GetPlace"], "Resource": "*"},
+        {"Effect": "Allow", "Action": ["transcribe:StartTranscriptionJob", "transcribe:GetTranscriptionJob",
+                                       "transcribe:DeleteTranscriptionJob", "transcribe:ListTranscriptionJobs"],
+         "Resource": "*"},
+        {"Effect": "Allow", "Action": ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"],
+         "Resource": [f"arn:aws:s3:::{BUCKET}/voice/*", f"arn:aws:s3:::{BUCKET}/warmcheck-*"]},
+        {"Effect": "Allow", "Action": ["s3:ListBucket"], "Resource": f"arn:aws:s3:::{BUCKET}"},
         {"Effect": "Allow", "Action": ["xray:PutTraceSegments", "xray:PutTelemetryRecords", "xray:GetSamplingRules", "xray:GetSamplingTargets"], "Resource": "*"},
     ]
     stmts.extend(extra)
@@ -393,7 +399,8 @@ def ensure_api(lambda_arn):
         log("apigateway: created integration")
 
     routes = [("GET", "/"), ("GET", "/parent"), ("GET", "/api/state"), ("POST", "/api/press"),
-              ("GET", "/api/audio"), ("GET", "/api/runs"), ("GET", "/api/health"), ("GET", "/api/labels"),
+              ("GET", "/api/audio"), ("POST", "/api/voice"), ("GET", "/api/runs"), ("GET", "/api/health"),
+              ("GET", "/api/labels"),
               ("POST", "/api/demo/morning"), ("POST", "/api/demo/escalate"), ("POST", "/api/demo/reset")]
     existing = {(r["RouteKey"]) for r in apig.get_routes(ApiId=api_id)["Items"]}
     for method, path in routes:
@@ -568,7 +575,9 @@ def main():
 
     base_env = {"WARMCHECK_TABLE": TABLE, "BEDROCK_REGION": BEDROCK_REGION,
                 "BEDROCK_MODEL": BEDROCK_MODEL, "POLLY_REGION": REGION,
-                "PLACE_INDEX": PLACE_INDEX, "GUARDRAIL_ID": guardrail_id}
+                "PLACE_INDEX": PLACE_INDEX, "GUARDRAIL_ID": guardrail_id,
+                "GEMINI_API_KEY": os.environ.get("GEMINI_API_KEY", ""),
+                "GEMINI_MODELS": os.environ.get("GEMINI_MODELS", "gemini-3-flash-preview")}
 
     morning_arn = ensure_lambda(MORNING_FN, package("morning"), role_arn, dict(base_env), memory=512, timeout=60)
     escalate_arn = ensure_lambda(ESCALATE_FN, package("escalate"), role_arn, dict(base_env), memory=512, timeout=60)
@@ -593,7 +602,8 @@ def main():
     ]
     ensure_role(LAMBDA_ROLE, ["lambda.amazonaws.com"], lambda_role_policies(extra))
     lam.update_function_configuration(FunctionName=API_FN, Environment={"Variables": dict(
-        base_env, DEFAULT_PARENT="amma", MORNING_FUNCTION=MORNING_FN, STATE_MACHINE_ARN=sm_arn)})
+        base_env, DEFAULT_PARENT="amma", MORNING_FUNCTION=MORNING_FN, STATE_MACHINE_ARN=sm_arn,
+        VOICE_BUCKET=BUCKET)})
     lam.get_waiter("function_updated_v2").wait(FunctionName=API_FN)
 
     sched_policy = {"Version": "2012-10-17", "Statement": [
@@ -615,7 +625,8 @@ def main():
     url = f"https://{api_id}.execute-api.{REGION}.amazonaws.com"
     cdn_url, dist_id = ensure_web(url)
     lam.update_function_configuration(FunctionName=API_FN, Environment={"Variables": dict(
-        base_env, DEFAULT_PARENT="amma", MORNING_FUNCTION=MORNING_FN, STATE_MACHINE_ARN=sm_arn, CDN_URL=cdn_url)})
+        base_env, DEFAULT_PARENT="amma", MORNING_FUNCTION=MORNING_FN, STATE_MACHINE_ARN=sm_arn, CDN_URL=cdn_url,
+        VOICE_BUCKET=BUCKET)})
     lam.get_waiter("function_updated_v2").wait(FunctionName=API_FN)
     out = {"url": url, "cdn": cdn_url, "distribution": dist_id, "api_id": api_id, "table": TABLE, "morning": morning_arn,
            "escalate": escalate_arn, "api": api_arn, "state_machine": sm_arn,
