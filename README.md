@@ -33,6 +33,12 @@ The sentence is generated from tonight's forecast, the parent's lung condition, 
 | --- | --- |
 | today's sentence, the estimate, and the facts behind it | name, one button, the voice reminder when escalated |
 
+![Child screen](docs/screenshots/child.png)
+
+![Child screen, escalated](docs/screenshots/child-escalated.png)
+
+![Parent screen](docs/screenshots/parent.png)
+
 ## Indoor temperature is an estimate
 
 There is no sensor. The overnight low inside the bedroom is modelled from the outdoor overnight minimum, the house profile and whether the heater is on:
@@ -119,7 +125,7 @@ Honest list, because the judges only see three minutes:
 - **Real**: the forecast and air quality (Open-Meteo), the room estimate arithmetic, the press, the DynamoDB writes, the 6am and 10pm schedules, the Step Functions decision, the Polly audio, the API.
 - **Estimated**: the indoor temperature. Always labelled. Never presented as a measurement.
 - **Model**: each sentence records whether Bedrock or the template wrote it, the model id, the region and the latency. The child screen shows it under "How this sentence was made". If the account's Bedrock access is gated, every sentence is the template and the UI says `deterministic fallback` with the Bedrock error.
-- **Voice**: Hindi (Polly Kajal, neural) is real audio. The Tamil voice on this account clips the sentence to about a fifth of its length, so the app detects that, plays Hindi instead and says so on screen.
+- **Voice**: Hindi (Polly Kajal, neural) is real audio. Tamil is a Polly limitation on this account, not a length or engine problem: a 7-character Tamil input and a 132-character one both come back as the same 4,940-byte, 0.8-second clip, and `describe_voices` lists no Tamil voice. The app detects that, plays Hindi instead and says so on screen.
 - **Not built**: no SMS, no push, no accounts, no multi-tenant auth. One press per parent per day, keyed by date.
 
 ## Layout
