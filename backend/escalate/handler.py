@@ -10,7 +10,7 @@ import time
 
 import store
 from warmcheck_core import (
-    build_context, date_str, fetch_air, fetch_forecast, generate_sentence, iso,
+    build_context, date_str, fetch_air, fetch_forecast, focus_tonight, generate_sentence, iso,
     now_ist, overnight_stats, synthesize_reminder,
 )
 
@@ -44,6 +44,9 @@ def handler(event, context):
         yday = store.yesterday_day(pid)
         ctx = build_context(profile, house, overnight_stats(forecast, air), (yday or {}).get("pressed_at"))
 
+    # No press tonight is about tonight, so the escalation uses tonight's estimate even
+    # when the morning sentence was written about a colder night later in the week.
+    ctx = focus_tonight(ctx)
     text, meta = generate_sentence(ctx, urgent=True)
     audio, audio_meta = synthesize_reminder(ctx, ctx.get("language") or "hi")
 
