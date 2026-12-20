@@ -1,0 +1,65 @@
+name: deploy web
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "frontend/**"
+      - "robots.txt"
+      - "docs/og.png"
+      - ".github/workflows/deploy-web.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-web
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      BUCKET: warmcheck-web-021461613547
+      API_BASE: ${{ vars.WARMCHECK_API_BASE }}
+      AWS_REGION: ap-south-1
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: ap-south-1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: build the pages and upload them
+        run: |
+          set -euo pipefail
+          api="${API_BASE:-https://vz4qbnc1a0.execute-api.ap-south-1.amazonaws.com}"
+          tmp="$(mktemp -d)"
+          for pair in child.html:index.html parent.html:parent.html new.html:new.html week.html:week.html; do
+            src="${pair%%:*}"
+            key="${pair##*:}"
+            sed "s|__API_BASE__|${api}|g" "frontend/${src}" > "${tmp}/${key}"
+            aws s3 cp --quiet "${tmp}/${key}" "s3://${BUCKET}/${key}" \
+              --content-type "text/html; charset=utf-8" --cache-control no-cache
+            echo "uploaded ${key}"
+          done
+          aws s3 cp --quiet robots.txt "s3://${BUCKET}/robots.txt" \
+            --content-type "text/plain; charset=utf-8" --cache-control no-cache
+          if [ -f docs/og.png ]; then
+            aws s3 cp --quiet docs/og.png "s3://${BUCKET}/og.png" \
+              --content-type image/png --cache-control max-age=300
+          fi
+
+      - name: check the site answers
+        run: |
+          set -euo pipefail
+          url="http://${BUCKET}.s3-website.ap-south-1.amazonaws.com/index.html"
+          for i in 1 2 3 4 5; do
+            if curl -fsS "$url" | grep -q "Warmcheck"; then
+              echo "live and serving: $url"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "the upload finished but $url did not serve the site"
+          exit 1
