@@ -2,6 +2,8 @@
 
 **One sentence a day about your parent's room, for the child who lives in another city.**
 
+**Demo:** [three minutes on YouTube](https://youtu.be/UPlOTMWrcS4)
+
 My mother lives in Shimla. I live in Chennai. Every winter I ask the same question on the phone, *is your room warm tonight?*, and every winter I get the same answer: "it's fine, don't worry."
 
 Warmcheck answers it before I ask. At 6am I get one sentence. No dashboard, no charts, no app to open. If she has not pressed the button on her phone by 10pm, I get a second, sharper sentence, and her phone starts speaking a reminder in her own language. If nothing is wrong that week, I get nothing at all.
