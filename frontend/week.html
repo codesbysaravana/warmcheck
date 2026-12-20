@@ -11,39 +11,51 @@
 <meta property="og:image" content="http://warmcheck-web-021461613547.s3-website.ap-south-1.amazonaws.com/og.png">
 <meta name="twitter:card" content="summary_large_image">
 <style>
-  :root{--paper:#F5F0E6;--card:#FFFCF6;--ink:#1B1714;--muted:#6E6459;--line:#E3D9C9;--ember:#B2452C;--ok:#3E6B4C;--amber:#9A6B1F}
+  :root{--paper:#F5F0E6;--card:#FFFCF6;--ink:#000000;--muted:#1A1A1A;--line:#E3D9C9;--ember:#B2452C;--ok:#3E6B4C;--amber:#9A6B1F}
   *{box-sizing:border-box}
   html,body{margin:0;background:var(--paper);color:var(--ink)}
   body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
        -webkit-font-smoothing:antialiased;min-height:100vh;display:flex;flex-direction:column}
   .wrap{width:100%;max-width:980px;margin:0 auto;padding:28px 28px 40px;flex:1;display:flex;flex-direction:column}
-  header{display:flex;align-items:baseline;justify-content:space-between;gap:16px}
-  .brand{font-size:15px;letter-spacing:.14em;text-transform:uppercase;font-weight:600}
+  header{display:flex;align-items:center;justify-content:space-between;gap:16px}
+  .hright{display:flex;align-items:center;gap:20px}
+  .lang{display:inline-flex;border:1.5px solid var(--ink);border-radius:999px;overflow:hidden;background:var(--card)}
+  .lang button{font:inherit;font-size:15px;font-weight:600;padding:9px 17px;border:0;background:transparent;
+               color:var(--ink);cursor:pointer;letter-spacing:.01em}
+  .lang button+button{border-left:1.5px solid var(--ink)}
+  .lang button.on{background:var(--ink);color:var(--card)}
+  .brand{font-size:16.5px;letter-spacing:.14em;text-transform:uppercase;font-weight:600}
   .brand span{color:var(--ember)}
-  .date{font-size:14px;color:var(--muted)}
+  .date{font-size:16px;color:var(--muted)}
   main{flex:1;display:flex;flex-direction:column;justify-content:center;padding:44px 0 24px}
-  .who{font-size:15px;color:var(--muted);margin:0 0 20px}
+  .who{font-size:17px;color:var(--muted);margin:0 0 20px}
   .sentence{font-family:Georgia,"Iowan Old Style","Times New Roman",serif;font-weight:400;
             font-size:clamp(28px,4.2vw,50px);line-height:1.2;margin:0;max-width:26ch}
   .facts{display:flex;flex-wrap:wrap;gap:10px;margin:30px 0 0}
-  .chip{font-size:13px;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:7px 13px;color:var(--muted)}
+  .chip{font-size:15px;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:9px 16px;color:var(--muted)}
   .chip b{color:var(--ink);font-weight:600}
   .chip.cold .dot{background:var(--ember)} .chip.watch .dot{background:var(--amber)} .chip.ok .dot{background:var(--ok)}
   .chip .dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:8px;vertical-align:1px}
-  .nights{margin:26px 0 0;font-size:14px;color:var(--muted);line-height:1.9}
+  .nights{margin:26px 0 0;font-size:16.5px;color:var(--muted);line-height:1.9}
   .nights b{color:var(--ink)}
-  footer{border-top:1px solid var(--line);padding-top:16px;display:flex;flex-wrap:wrap;gap:18px;
-         align-items:center;justify-content:space-between;font-size:13px;color:var(--muted)}
+  footer{border-top:1px solid var(--line);padding-top:18px;display:flex;flex-wrap:wrap;gap:18px;
+         align-items:center;justify-content:space-between;font-size:15px;color:var(--muted)}
   a{color:var(--ink);text-decoration:none;border-bottom:1px solid var(--line)}
   a:hover{border-color:var(--ink)}
-  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13.5px}
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
     <div class="brand">Warm<span>check</span></div>
-    <div class="date" id="date"></div>
+    <div class="hright">
+      <div class="date" id="date"></div>
+      <div class="lang" role="group" aria-label="Language">
+        <button id="langEn" type="button" onclick="setLang('en')">English</button>
+        <button id="langHi" type="button" onclick="setLang('auto')">हिंदी</button>
+      </div>
+    </div>
   </header>
 
   <main>
@@ -65,6 +77,33 @@ const qs = new URLSearchParams(location.search);
 const parentId = qs.get("parent") || "amma";
 const withParent = p => p === "amma" ? "" : "?parent=" + encodeURIComponent(p);
 
+const LANG_KEY = "wc_lang";
+let LANG = (qs.get("lang") || localStorage.getItem(LANG_KEY) || "auto").toLowerCase();
+LANG = (LANG === "en") ? "en" : "auto";
+try { localStorage.setItem(LANG_KEY, LANG); } catch(e) {}
+
+function paintLang(){
+  const en = document.getElementById("langEn"), hi = document.getElementById("langHi");
+  if (!en || !hi) return;
+  en.classList.toggle("on", LANG === "en");
+  hi.classList.toggle("on", LANG !== "en");
+}
+function linkTo(base, p){
+  const q = [];
+  if (p && p !== "amma") q.push("parent=" + encodeURIComponent(p));
+  if (LANG === "en") q.push("lang=en");
+  return base + (q.length ? "?" + q.join("&") : "");
+}
+function setLang(v){
+  LANG = (v === "en") ? "en" : "auto";
+  try { localStorage.setItem(LANG_KEY, LANG); } catch(e) {}
+  const u = new URL(location.href);
+  if (LANG === "en") u.searchParams.set("lang", "en"); else u.searchParams.delete("lang");
+  history.replaceState(null, "", u);
+  paintLang();
+  load();
+}
+
 function fmtDate(iso){
   const d = new Date(iso);
   return d.toLocaleDateString("en-IN",{weekday:"short",day:"numeric",month:"short"});
@@ -81,8 +120,8 @@ function render(j){
   document.getElementById("date").textContent = fmtDate(j.sentence.generated_at);
   document.getElementById("who").textContent = p.name + ", " + p.city;
   document.getElementById("sentence").textContent = j.sentence.text;
-  document.getElementById("childLink").href = "/index.html" + withParent(parentId);
-  document.getElementById("parentLink").href = "/parent.html" + withParent(parentId);
+  document.getElementById("childLink").href = linkTo("/index.html", parentId);
+  document.getElementById("parentLink").href = linkTo("/parent.html", parentId);
 
   const chips = [];
   if (w.cold_nights) chips.push('<span class="chip cold"><span class="dot"></span><b>' + count(w.cold_nights, 'cold night', 'cold nights') + '</b> below 18 °C</span>');
@@ -108,6 +147,7 @@ function render(j){
 }
 
 async function load(){
+  paintLang();
   try {
     const r = await fetch(API + "/api/weekly?parent=" + encodeURIComponent(parentId));
     if (!r.ok){ document.getElementById("sentence").textContent = "Could not read the week."; return; }
