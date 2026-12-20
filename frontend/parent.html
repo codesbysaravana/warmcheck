@@ -19,14 +19,20 @@
 
 <title>Warmcheck</title>
 <style>
-  :root{--paper:#F5F0E6;--card:#FFFCF6;--ink:#1B1714;--muted:#6E6459;--line:#E3D9C9;--ember:#B2452C;--ok:#3E6B4C}
+  :root{--paper:#F5F0E6;--card:#FFFCF6;--ink:#000000;--muted:#1A1A1A;--line:#E3D9C9;--ember:#B2452C;--ok:#3E6B4C}
   *{box-sizing:border-box}
   html,body{margin:0;background:var(--paper);color:var(--ink)}
   body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
        -webkit-font-smoothing:antialiased;min-height:100vh;display:flex;flex-direction:column;align-items:center}
-  .wrap{width:100%;max-width:520px;padding:34px 24px 28px;flex:1;display:flex;flex-direction:column;align-items:center;text-align:center}
+  .wrap{width:100%;max-width:520px;padding:22px 24px 28px;flex:1;display:flex;flex-direction:column;align-items:center;text-align:center}
+  .topbar{width:100%;display:flex;justify-content:flex-end;margin:0 0 10px}
+  .lang{display:inline-flex;border:1.5px solid var(--ink);border-radius:999px;overflow:hidden;background:var(--card)}
+  .lang button{font:inherit;font-size:16px;font-weight:600;padding:11px 19px;border:0;background:transparent;
+               color:var(--ink);cursor:pointer;letter-spacing:.01em}
+  .lang button+button{border-left:1.5px solid var(--ink)}
+  .lang button.on{background:var(--ink);color:var(--card)}
   .name{font-family:Georgia,"Iowan Old Style",serif;font-size:clamp(34px,9vw,46px);margin:6px 0 0;font-weight:400}
-  .sub{font-size:17px;color:var(--muted);margin:12px 0 0;line-height:1.45;max-width:26ch}
+  .sub{font-size:19px;color:var(--muted);margin:12px 0 0;line-height:1.45;max-width:26ch}
   .press{flex:1;display:flex;align-items:center;justify-content:center;width:100%;padding:26px 0}
   button.warm{width:100%;max-width:400px;min-height:260px;border-radius:34px;border:2px solid var(--ink);
     background:var(--card);color:var(--ink);font-family:Georgia,serif;font-size:clamp(36px,10vw,52px);
@@ -34,23 +40,29 @@
   button.warm:active{transform:scale(.985)}
   button.warm.done{background:#EAF1EA;border-color:var(--ok);color:var(--ok);cursor:default}
   .hint{font-size:26px;color:var(--ink);margin:18px 0 0;letter-spacing:.01em}
-  .note{font-size:15px;color:var(--muted);margin:16px 0 0;min-height:20px}
+  .note{font-size:17px;color:var(--muted);margin:16px 0 0;min-height:20px}
   .note.ok{color:var(--ok)}
   .voice{width:100%;max-width:400px;margin:0 0 26px;padding:20px;border:1px solid var(--ember);background:#FBF1EC;border-radius:18px;text-align:left}
-  .voice .tag{font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--ember);font-weight:700}
-  .voice .txt{font-size:20px;line-height:1.45;margin:10px 0 14px}
+  .voice .tag{font-size:13.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--ember);font-weight:700}
+  .voice .txt{font-size:21px;line-height:1.45;margin:10px 0 14px}
   button.play{font:inherit;font-size:17px;padding:14px 20px;border-radius:12px;border:1px solid var(--ink);
     background:var(--ink);color:var(--card);cursor:pointer;width:100%}
-  button.say{font:inherit;font-size:19px;padding:15px 22px;border-radius:16px;border:1px solid var(--line);
+  button.say{font:inherit;font-size:20px;padding:16px 22px;border-radius:16px;border:1px solid var(--line);
     background:var(--card);color:var(--ink);cursor:pointer;width:100%;max-width:400px;margin:0 0 4px}
   button.say.rec{border-color:var(--ember);color:var(--ember);background:#FBF1EC}
   button.say[disabled]{opacity:.55;cursor:default}
-  .foot{font-size:12px;color:var(--muted);margin-top:8px}
-  a{color:var(--muted)}
+  .foot{font-size:14.5px;color:var(--muted);margin-top:8px}
+  a{color:var(--ink)}
 </style>
 </head>
 <body>
 <div class="wrap">
+  <div class="topbar">
+    <div class="lang" role="group" aria-label="Language">
+      <button id="langEn" type="button" onclick="setLang('en')">English</button>
+      <button id="langHi" type="button" onclick="setLang('auto')">हिंदी</button>
+    </div>
+  </div>
   <div id="voice"></div>
   <div id="voice2"></div>
   <h1 class="name" id="name">…</h1>
@@ -67,6 +79,36 @@
 const API = (window.WARMCHECK_API && window.WARMCHECK_API.indexOf("__") === 0) ? "" : window.WARMCHECK_API;
 const qs = new URLSearchParams(location.search);
 const parentId = qs.get("parent") || "amma";
+
+/* Language. "auto" follows the parent's city (Hindi for Shimla); "en" forces English
+   on every screen, and the choice is kept in the URL and in this browser. */
+const LANG_KEY = "wc_lang";
+let LANG = (qs.get("lang") || localStorage.getItem(LANG_KEY) || "auto").toLowerCase();
+LANG = (LANG === "en") ? "en" : "auto";
+try { localStorage.setItem(LANG_KEY, LANG); } catch(e) {}
+
+function paintLang(){
+  const en = document.getElementById("langEn"), hi = document.getElementById("langHi");
+  if (!en || !hi) return;
+  en.classList.toggle("on", LANG === "en");
+  hi.classList.toggle("on", LANG !== "en");
+}
+function linkTo(base, p){
+  const q = [];
+  if (p && p !== "amma") q.push("parent=" + encodeURIComponent(p));
+  if (LANG === "en") q.push("lang=en");
+  return base + (q.length ? "?" + q.join("&") : "");
+}
+function setLang(v){
+  LANG = (v === "en") ? "en" : "auto";
+  try { localStorage.setItem(LANG_KEY, LANG); } catch(e) {}
+  const u = new URL(location.href);
+  if (LANG === "en") u.searchParams.set("lang", "en"); else u.searchParams.delete("lang");
+  history.replaceState(null, "", u);
+  paintLang();
+  loadLabels();
+  load();
+}
 const LANG_LINE = {hi:"मैं गर्म हूँ", ta:"நான் சூடாக இருக்கிறேன்", en:"I'm warm"};
 let state = null;
 
@@ -78,7 +120,7 @@ function fmtTime(iso){
 function render(s){
   state = s;
   document.getElementById("name").textContent = s.parent.name;
-  document.getElementById("childLink").href = "/index.html" + (parentId === "amma" ? "" : "?parent=" + parentId);
+  document.getElementById("childLink").href = linkTo("/index.html", parentId);
 
   const btn = document.getElementById("warmBtn");
   const note = document.getElementById("note");
@@ -95,9 +137,14 @@ function render(s){
   const v = document.getElementById("voice");
   if (s.escalated.at){
     const label = s.escalated.voice_label || "voice";
-    const fb = s.escalated.fallback_voice ? " · no " + (s.escalated.language_name || "") + " voice on this account, audio is " + label : "";
-    const txt = s.escalated.text_local || s.escalated.sentence || "";
-    v.innerHTML = '<div class="voice"><div class="tag">' + (s.escalated.language_name || "") + ' reminder' + fb + '</div>' +
+    const langName = s.escalated.language_name || "";
+    const forceEn = LANG === "en";
+    const fb = s.escalated.fallback_voice ? " · no " + langName + " voice on this account, audio is " + label : "";
+    const txt = forceEn ? (s.escalated.sentence || s.escalated.text_local || "")
+                        : (s.escalated.text_local || s.escalated.sentence || "");
+    const tag = forceEn ? "Reminder · spoken in " + (langName || "the parent's language")
+                        : (langName || "") + " reminder";
+    v.innerHTML = '<div class="voice"><div class="tag">' + tag + fb + '</div>' +
       '<div class="txt">' + txt + '</div>' +
       (s.escalated.has_audio ? '<button class="play" onclick="playAudio()">▶ Play reminder · ' + label + '</button>' : '') +
       '<audio id="audio" src="' + API + '/api/audio?parent=' + encodeURIComponent(parentId) + '&t=' + Date.now() + '" preload="auto"></audio></div>';
@@ -107,8 +154,12 @@ function render(s){
   const e2 = s.escalated_second || {};
   if (e2.at){
     const label2 = e2.voice_label || "voice";
-    v2.innerHTML = '<div class="voice"><div class="tag">' + (e2.language_name || "") + ' reminder · second check</div>' +
-      '<div class="txt">' + (e2.text_local || e2.sentence || "") + '</div>' +
+    const forceEn2 = LANG === "en";
+    const txt2 = forceEn2 ? (e2.sentence || e2.text_local || "") : (e2.text_local || e2.sentence || "");
+    const tag2 = forceEn2 ? "Second check · spoken in " + (e2.language_name || "the parent's language")
+                          : (e2.language_name || "") + " reminder · second check";
+    v2.innerHTML = '<div class="voice"><div class="tag">' + tag2 + '</div>' +
+      '<div class="txt">' + txt2 + '</div>' +
       (e2.has_audio ? '<button class="play" onclick="playAudio2()">▶ Play second reminder · ' + label2 + '</button>' : '') +
       '<audio id="audio2" src="' + API + '/api/audio?stage=second&parent=' + encodeURIComponent(parentId) + '&t=' + Date.now() + '" preload="auto"></audio></div>';
   } else { v2.innerHTML = ""; }
@@ -207,7 +258,21 @@ document.getElementById("warmBtn").addEventListener("click", () => {
 });
 
 let labels = null;
+const EN_LABELS = {press:"I'm warm", sub:"Tap once tonight, when your room is warm.",
+  saved:"Saved", say:"Say it instead", listening:"Listening", heard:"I heard",
+  nope:"I did not catch that, tap the button"};
+
 async function loadLabels(){
+  if (LANG === "en"){
+    labels = null;
+    const sub = document.querySelector(".sub");
+    if (sub) sub.textContent = EN_LABELS.sub;
+    const btn = document.getElementById("warmBtn");
+    if (btn && !(state && state.pressed.at)) btn.textContent = EN_LABELS.press;
+    const say = document.getElementById("sayBtn");
+    if (say && !recording) say.textContent = EN_LABELS.say;
+    return;
+  }
   try {
     const r = await fetch(API + "/api/labels?parent=" + encodeURIComponent(parentId));
     const j = await r.json();
@@ -221,6 +286,7 @@ async function loadLabels(){
   } catch(e) {}
 }
 async function load(){
+  paintLang();
   loadLabels();
   const r = await fetch(API + "/api/state?parent=" + encodeURIComponent(parentId));
   if (!r.ok){ document.getElementById("name").textContent = "…"; return; }
