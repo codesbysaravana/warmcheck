@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 concurrency:
   group: deploy-web
@@ -24,11 +25,18 @@ jobs:
       BUCKET: warmcheck-web-021461613547
       API_BASE: ${{ vars.WARMCHECK_API_BASE }}
       AWS_REGION: ap-south-1
-      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
       AWS_DEFAULT_REGION: ap-south-1
     steps:
       - uses: actions/checkout@v4
+
+      # No keys in this repo: the workflow proves which repo, branch and run it
+      # is, and AWS hands it a short-lived session for that one role.
+      - name: sign in to AWS as the deploy role
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::021461613547:role/warmcheck-github-deploy
+          role-session-name: warmcheck-deploy-${{ github.run_id }}
+          aws-region: ap-south-1
 
       - name: build the pages and upload them
         run: |
