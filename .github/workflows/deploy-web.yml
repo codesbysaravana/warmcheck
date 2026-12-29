@@ -63,7 +63,7 @@ jobs:
           set -euo pipefail
           url="http://${BUCKET}.s3-website.ap-south-1.amazonaws.com/index.html"
           for i in 1 2 3 4 5; do
-      if curl -fsS "$url" -o /tmp/page.html && grep -q "Warmcheck" /tmp/page.html; then
+          if curl -fsS "$url" -o /tmp/page.html && grep -q "Warmcheck" /tmp/page.html; then
               echo "live and serving: $url"
               exit 0
             fi
